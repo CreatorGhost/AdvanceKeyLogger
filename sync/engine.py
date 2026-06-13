@@ -22,18 +22,21 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import sqlite3
+import threading
 import time
 import zlib
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Callable
+from typing import Any
 from uuid import uuid4
 
-from sync.ledger import SyncLedger, SyncState
-from sync.connectivity import ConnectivityMonitor, ConnectionStatus
 from sync.checkpoint import CheckpointManager
 from sync.conflict_resolver import ConflictResolver
+from sync.connectivity import ConnectionStatus, ConnectivityMonitor
+from sync.ledger import SyncLedger, SyncState
 
 logger = logging.getLogger(__name__)
 
@@ -99,7 +102,7 @@ class SyncEngine:
     config : dict
         Full application config (reads the ``sync`` section).
     sqlite_store : SQLiteStorage
-        The existing SQLite storage instance (for access to ``_conn``).
+        The existing SQLite storage instance.
     transport : BaseTransport
         The transport instance used to send data.
     build_payload : callable, optional
@@ -143,11 +146,19 @@ class SyncEngine:
         self._sys_info = sys_info or {}
         self._e2e_protocol = e2e_protocol
 
-        # Sub-components (initialised against the same DB connection)
-        conn = sqlite_store.get_connection()  # share the connection
-        self._ledger = SyncLedger(conn, config)
-        self._checkpoint = CheckpointManager(conn, config)
-        self._conflict = ConflictResolver(conn, config)
+        # Sub-components share an engine-owned connection to the storage DB.
+        self._sync_conn = sqlite3.connect(
+            str(sqlite_store.db_path),
+            check_same_thread=False,
+            isolation_level=None,
+        )
+        self._sync_conn.execute("PRAGMA journal_mode=WAL")
+        self._sync_conn.execute("PRAGMA foreign_keys=ON")
+        self._sync_conn.execute("PRAGMA busy_timeout=10000")
+        self._sync_conn.execute("PRAGMA synchronous=NORMAL")
+        self._ledger = SyncLedger(self._sync_conn, config)
+        self._checkpoint = CheckpointManager(self._sync_conn, config)
+        self._conflict = ConflictResolver(self._sync_conn, config)
         self._connectivity = ConnectivityMonitor(config)
 
         # State
@@ -162,6 +173,9 @@ class SyncEngine:
         self._latency_window: deque[float] = deque(maxlen=50)
         self._throughput_window: deque[float] = deque(maxlen=50)
         self._success_window: deque[bool] = deque(maxlen=100)
+
+        # Lock to serialize process_pending / force_sync
+        self._sync_lock = threading.Lock()
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -187,21 +201,7 @@ class SyncEngine:
                     "Recovering batch %s: %d records to re-queue",
                     cp["batch_id"], len(cp["record_ids"]),
                 )
-                # Reset ledger entries to PENDING
-                for rid in cp["record_ids"]:
-                    try:
-                        self._ledger._conn.execute(
-                            "UPDATE sync_ledger SET sync_state = ?, batch_id = NULL "
-                            "WHERE id = ? AND sync_state IN (?, ?)",
-                            (SyncState.PENDING.value, rid,
-                             SyncState.IN_FLIGHT.value, SyncState.QUEUED.value),
-                        )
-                    except Exception as exc:
-                        logger.warning(
-                            "Crash recovery reset failed for record %s: %s",
-                            rid, exc,
-                        )
-                self._ledger._conn.commit()
+                self._ledger.reset_to_pending(cp["record_ids"])
 
         logger.info("SyncEngine started (mode=%s)", self._mode)
 
@@ -210,6 +210,7 @@ class SyncEngine:
         self._connectivity.stop()
         self._checkpoint.prune()
         self._ledger.purge_synced()
+        self._sync_conn.close()
         logger.info("SyncEngine stopped")
 
     # ------------------------------------------------------------------
@@ -222,7 +223,20 @@ class SyncEngine:
         Returns True if records were synced, False otherwise.
         This is the **drop-in replacement** for the old
         ``get_pending → send → mark_sent`` pattern.
+
+        Serialized via ``_sync_lock`` to prevent concurrent batches from
+        overlapping and double-sending records.
         """
+        if not self._sync_lock.acquire(blocking=False):
+            # Another thread is already syncing — skip this cycle
+            return False
+        try:
+            return self._process_pending_locked()
+        finally:
+            self._sync_lock.release()
+
+    def _process_pending_locked(self) -> bool:
+        """Inner process_pending — must be called while holding _sync_lock."""
         # Scheduling gate
         if not self._should_sync():
             return False
@@ -412,13 +426,16 @@ class SyncEngine:
         """Trigger a sync regardless of scheduling mode.
 
         Useful for fleet commands like "sync now".
+        Acquires _sync_lock to prevent concurrent state mutation.
         """
-        old_mode = self._mode
-        self._mode = "immediate"
-        self._backoff_until = 0  # clear any backoff
-        result = self.process_pending()
-        self._mode = old_mode
-        return result
+        with self._sync_lock:
+            old_mode = self._mode
+            self._mode = "immediate"
+            self._backoff_until = 0  # clear any backoff
+            try:
+                return self._process_pending_locked()
+            finally:
+                self._mode = old_mode
 
     # ------------------------------------------------------------------
     # Adaptive batch sizing

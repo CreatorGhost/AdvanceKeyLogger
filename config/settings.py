@@ -11,8 +11,10 @@ Usage:
 
 from __future__ import annotations
 
-import os
+import copy
 import logging
+import os
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -32,11 +34,14 @@ class Settings:
     """Loads config from YAML with defaults, env var overrides, and validation."""
 
     _instance: Settings | None = None
+    _singleton_lock: threading.Lock = threading.Lock()
 
     def __new__(cls, config_path: str | None = None) -> Settings:
         if cls._instance is None:
-            cls._instance = super().__new__(cls)
-            cls._instance._initialized = False
+            with cls._singleton_lock:
+                if cls._instance is None:
+                    cls._instance = super().__new__(cls)
+                    cls._instance._initialized = False
         return cls._instance
 
     def __init__(self, config_path: str | None = None) -> None:
@@ -55,15 +60,17 @@ class Settings:
             logger.critical("Failed to parse default config: %s", e)
             raise
 
-        if config_path and os.path.exists(config_path):
+        config_candidate = Path(config_path).expanduser() if config_path else None
+        if config_candidate and config_candidate.exists():
+            config_resolved = config_candidate.resolve()
             try:
-                with open(config_path) as f:
+                with config_resolved.open() as f:
                     user_config = yaml.safe_load(f)
                 if user_config:
                     self._config = self._deep_merge(self._config, user_config)
-                logger.info("Loaded user config from %s", config_path)
+                logger.info("Loaded user config from %s", config_resolved)
             except yaml.YAMLError as e:
-                logger.error("Failed to parse user config %s: %s", config_path, e)
+                logger.error("Failed to parse user config %s: %s", config_resolved, e)
                 raise
 
         self._apply_env_overrides()
@@ -98,6 +105,11 @@ class Settings:
     def as_dict(self) -> dict:
         """Return the full config as a dictionary."""
         return self._config.copy()
+
+    def replace_config(self, config: dict) -> None:
+        """Replace the entire config, preserving normal validation invariants."""
+        self._config = copy.deepcopy(config)
+        self._validate()
 
     @classmethod
     def reset(cls) -> None:

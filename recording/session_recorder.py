@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -73,12 +74,14 @@ class SessionRecorder:
 
         self._store = store
         self._screenshot = screenshot_capture  # ScreenshotCapture instance
+        self._lock = threading.RLock()
 
         # State
         self._session_id: str | None = None
         self._session_start: float = 0.0
         self._frame_count = 0
         self._event_buffer: list[tuple[str, float, str, str]] = []
+        self._max_buffer_size = 10000  # cap memory usage
         self._last_keystroke_time = 0.0
         self._last_window: str = ""
         self._idle_screenshot_taken = False
@@ -92,49 +95,53 @@ class SessionRecorder:
 
     @property
     def is_recording(self) -> bool:
-        return self._session_id is not None
+        with self._lock:
+            return self._session_id is not None
 
     @property
     def session_id(self) -> str | None:
-        return self._session_id
+        with self._lock:
+            return self._session_id
 
     def start_session(self, metadata: dict[str, Any] | None = None) -> str | None:
         """Start a new recording session.  Returns session ID or None if disabled."""
-        if not self._enabled:
-            return None
-        if self._session_id is not None:
-            logger.warning("Session already active: %s", self._session_id)
+        with self._lock:
+            if not self._enabled:
+                return None
+            if self._session_id is not None:
+                logger.warning("Session already active: %s", self._session_id)
+                return self._session_id
+
+            self._session_id = self._store.create_session(metadata)
+            self._session_start = time.time()
+            self._frame_count = 0
+            self._event_buffer = []
+            self._last_keystroke_time = time.time()
+            self._last_window = ""
+            self._idle_screenshot_taken = False
+            self._last_flush = time.time()
+
+            # Take an initial screenshot
+            self._take_frame("session_start")
+
+            logger.info("Recording session started: %s", self._session_id)
             return self._session_id
-
-        self._session_id = self._store.create_session(metadata)
-        self._session_start = time.time()
-        self._frame_count = 0
-        self._event_buffer = []
-        self._last_keystroke_time = time.time()
-        self._last_window = ""
-        self._idle_screenshot_taken = False
-        self._last_flush = time.time()
-
-        # Take an initial screenshot
-        self._take_frame("session_start")
-
-        logger.info("Recording session started: %s", self._session_id)
-        return self._session_id
 
     def stop_session(self) -> None:
         """Stop the current recording session."""
-        if self._session_id is None:
-            return
+        with self._lock:
+            if self._session_id is None:
+                return
 
-        # Flush remaining events
-        self._flush_events()
+            # Flush remaining events
+            self._flush_events()
 
-        # Take a final screenshot
-        self._take_frame("session_stop")
+            # Take a final screenshot
+            self._take_frame("session_stop")
 
-        self._store.stop_session(self._session_id)
-        logger.info("Recording session stopped: %s", self._session_id)
-        self._session_id = None
+            self._store.stop_session(self._session_id)
+            logger.info("Recording session stopped: %s", self._session_id)
+            self._session_id = None
 
     # ------------------------------------------------------------------
     # Event recording — called from main loop
@@ -146,51 +153,58 @@ class SessionRecorder:
         Determines whether to trigger a screenshot based on the event type.
         Called from the main loop for each collected event.
         """
-        if self._session_id is None:
-            return
+        with self._lock:
+            if self._session_id is None:
+                return
 
-        event_type = event.get("type", "unknown")
-        timestamp = event.get("timestamp", time.time())
-        offset = timestamp - self._session_start
-        if offset < 0:
-            offset = 0.0
+            event_type = event.get("type", "unknown")
+            timestamp = event.get("timestamp", time.time())
+            offset = timestamp - self._session_start
+            if offset < 0:
+                offset = 0.0
 
-        data = event.get("data", "")
-        data_str = json.dumps(data) if isinstance(data, dict) else str(data)
+            data = event.get("data", "")
+            data_str = json.dumps(data) if isinstance(data, dict) else str(data)
 
-        # Buffer the event (always, even if we're about to auto-stop)
-        self._event_buffer.append((self._session_id, offset, event_type, data_str))
+            # Buffer the event (always, even if we're about to auto-stop)
+            if len(self._event_buffer) >= self._max_buffer_size:
+                # Force flush to prevent unbounded growth
+                self._flush_events()
+            if len(self._event_buffer) >= self._max_buffer_size:
+                self._event_buffer.pop(0)
+                logger.warning("Session event buffer full; dropped oldest buffered event")
+            self._event_buffer.append((self._session_id, offset, event_type, data_str))
 
-        # Auto-stop check — AFTER buffering the triggering event so it
-        # is persisted rather than silently dropped.
-        elapsed = time.time() - self._session_start
-        if elapsed > self._max_duration:
-            logger.info("Session auto-stopped after %.0fs", elapsed)
-            self._flush_events()
-            self.stop_session()
-            return
+            # Auto-stop check — AFTER buffering the triggering event so it
+            # is persisted rather than silently dropped.
+            elapsed = time.time() - self._session_start
+            if elapsed > self._max_duration:
+                logger.info("Session auto-stopped after %.0fs", elapsed)
+                self._flush_events()
+                self.stop_session()
+                return
 
-        # Screenshot triggers
-        if event_type == "mouse_click":
-            self._take_frame("click")
-            self._idle_screenshot_taken = False
-
-        elif event_type == "window":
-            window_title = str(data)
-            if window_title != self._last_window:
-                self._last_window = window_title
-                self._take_frame("window_change")
+            # Screenshot triggers
+            if event_type == "mouse_click":
+                self._take_frame("click")
                 self._idle_screenshot_taken = False
 
-        elif event_type == "keystroke":
-            self._last_keystroke_time = time.time()
-            self._idle_screenshot_taken = False
+            elif event_type == "window":
+                window_title = str(data)
+                if window_title != self._last_window:
+                    self._last_window = window_title
+                    self._take_frame("window_change")
+                    self._idle_screenshot_taken = False
 
-        # Periodic flush
-        now = time.time()
-        if now - self._last_flush >= self._flush_interval:
-            self._flush_events()
-            self._last_flush = now
+            elif event_type == "keystroke":
+                self._last_keystroke_time = time.time()
+                self._idle_screenshot_taken = False
+
+            # Periodic flush
+            now = time.time()
+            if now - self._last_flush >= self._flush_interval:
+                self._flush_events()
+                self._last_flush = now
 
     def check_idle(self) -> None:
         """Called from main loop to check for keyboard idle timeout.
@@ -198,16 +212,17 @@ class SessionRecorder:
         If no keystrokes for ``idle_screenshot_seconds``, takes a screenshot
         to capture the current screen state.
         """
-        if self._session_id is None:
-            return
-        if self._idle_screenshot_taken:
-            return
+        with self._lock:
+            if self._session_id is None:
+                return
+            if self._idle_screenshot_taken:
+                return
 
-        now = time.time()
-        idle_duration = now - self._last_keystroke_time
-        if idle_duration >= self._idle_threshold:
-            self._take_frame("idle")
-            self._idle_screenshot_taken = True
+            now = time.time()
+            idle_duration = now - self._last_keystroke_time
+            if idle_duration >= self._idle_threshold:
+                self._take_frame("idle")
+                self._idle_screenshot_taken = True
 
     # ------------------------------------------------------------------
     # Internal
@@ -215,58 +230,24 @@ class SessionRecorder:
 
     def _take_frame(self, trigger: str) -> None:
         """Take a screenshot and record it as a session frame."""
-        if self._session_id is None:
-            return
-        if self._frame_count >= self._max_frames:
-            return
+        with self._lock:
+            if self._session_id is None:
+                return
+            if self._frame_count >= self._max_frames:
+                return
 
-        offset = time.time() - self._session_start
+            offset = time.time() - self._session_start
+            filename = f"{self._session_id}_{self._frame_count:04d}.jpg"
+            filepath = self._frames_dir / filename
 
-        # Use the screenshot capture module if available
-        if self._screenshot is not None:
             try:
-                # Save directly to the session frames directory
-                filename = f"{self._session_id}_{self._frame_count:04d}.jpg"
-                filepath = self._frames_dir / filename
-
-                if hasattr(self._screenshot, "_use_native") and self._screenshot._use_native:
-                    backend = self._screenshot._native_backend
-                    if backend is not None:
-                        backend.capture(filepath, "jpg", self._quality)
-                    else:
+                if self._screenshot is not None and hasattr(self._screenshot, "capture"):
+                    ok = self._screenshot.capture(filepath, "jpg", self._quality)
+                    if not ok:
                         self._pil_capture(filepath)
                 else:
                     self._pil_capture(filepath)
 
-                if filepath.exists():
-                    file_size = filepath.stat().st_size
-                    # Get image dimensions
-                    width, height = 0, 0
-                    try:
-                        from PIL import Image
-                        with Image.open(filepath) as img:
-                            width, height = img.size
-                    except Exception:
-                        pass
-
-                    self._store.add_frame(
-                        session_id=self._session_id,
-                        offset_sec=offset,
-                        file_path=str(filepath),
-                        file_size=file_size,
-                        width=width,
-                        height=height,
-                        trigger=trigger,
-                    )
-                    self._frame_count += 1
-            except Exception as exc:
-                logger.debug("Frame capture failed: %s", exc)
-        else:
-            # No screenshot module — try PIL directly
-            try:
-                filename = f"{self._session_id}_{self._frame_count:04d}.jpg"
-                filepath = self._frames_dir / filename
-                self._pil_capture(filepath)
                 if filepath.exists():
                     width, height = 0, 0
                     try:
@@ -286,7 +267,7 @@ class SessionRecorder:
                     )
                     self._frame_count += 1
             except Exception as exc:
-                logger.debug("PIL frame capture failed: %s", exc)
+                logger.debug("Frame capture failed: %s", exc)
 
     def _pil_capture(self, filepath: Path) -> None:
         """Take a screenshot using PIL and save as JPEG."""
@@ -300,24 +281,33 @@ class SessionRecorder:
         The buffer is only cleared on successful write so that events
         are preserved for retry if ``add_events_batch`` raises.
         Stops session recording after 5 consecutive failures.
+
+        Uses ``_flushing`` guard to prevent mutual recursion:
+        _flush_events → stop_session → _flush_events.
         """
-        if not self._event_buffer:
-            return
-        if self._flush_failures >= 5:
-            return  # already gave up
-        try:
-            self._store.add_events_batch(self._event_buffer)
-            self._event_buffer = []  # only clear after successful write
-            self._flush_failures = 0
-        except Exception as exc:
-            self._flush_failures += 1
-            logger.warning("Failed to flush session events: %s", exc)
+        with self._lock:
+            if not self._event_buffer:
+                return
             if self._flush_failures >= 5:
-                logger.error(
-                    "Session event flush failed %d consecutive times — stopping session recording",
-                    self._flush_failures,
-                )
-                self.stop_session()
+                return  # already gave up
+            if getattr(self, "_flushing", False):
+                return  # break mutual recursion
+            self._flushing = True
+            try:
+                self._store.add_events_batch(self._event_buffer)
+                self._event_buffer = []  # only clear after successful write
+                self._flush_failures = 0
+            except Exception as exc:
+                self._flush_failures += 1
+                logger.warning("Failed to flush session events: %s", exc)
+                if self._flush_failures >= 5:
+                    logger.error(
+                        "Session event flush failed %d consecutive times; stopping recording",
+                        self._flush_failures,
+                    )
+                    self.stop_session()
+            finally:
+                self._flushing = False
 
     # ------------------------------------------------------------------
     # Status
@@ -325,12 +315,13 @@ class SessionRecorder:
 
     def get_status(self) -> dict[str, Any]:
         """Return current recorder status for dashboard display."""
-        return {
-            "enabled": self._enabled,
-            "recording": self.is_recording,
-            "session_id": self._session_id,
-            "frame_count": self._frame_count,
-            "elapsed": time.time() - self._session_start if self._session_id else 0,
-            "max_duration": self._max_duration,
-            "max_frames": self._max_frames,
-        }
+        with self._lock:
+            return {
+                "enabled": self._enabled,
+                "recording": self._session_id is not None,
+                "session_id": self._session_id,
+                "frame_count": self._frame_count,
+                "elapsed": time.time() - self._session_start if self._session_id else 0,
+                "max_duration": self._max_duration,
+                "max_frames": self._max_frames,
+            }
