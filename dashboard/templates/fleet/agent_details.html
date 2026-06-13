@@ -137,7 +137,7 @@ async function loadCommands() {
                 tr.innerHTML = `
                     <td>${esc(cmd.action)}</td>
                     <td><span class="badge bg-${statusBadge}">${esc(cmd.status)}</span></td>
-                    <td>${new Date(cmd.timestamp * 1000).toLocaleString()}</td>
+                    <td>${esc(new Date(cmd.timestamp * 1000).toLocaleString())}</td>
                     <td>${resultDisplay}</td>
                 `;
                 tbody.appendChild(tr);

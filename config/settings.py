@@ -11,8 +11,10 @@ Usage:
 
 from __future__ import annotations
 
-import os
+import copy
 import logging
+import os
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -20,16 +22,26 @@ import yaml
 
 logger = logging.getLogger(__name__)
 
+_SENSITIVE_PATTERNS = {"secret", "password", "key", "token", "api_key", "credential", "private"}
+
+
+def _is_sensitive_key(key: str) -> bool:
+    key_lower = key.lower()
+    return any(p in key_lower for p in _SENSITIVE_PATTERNS)
+
 
 class Settings:
     """Loads config from YAML with defaults, env var overrides, and validation."""
 
     _instance: Settings | None = None
+    _singleton_lock: threading.Lock = threading.Lock()
 
     def __new__(cls, config_path: str | None = None) -> Settings:
         if cls._instance is None:
-            cls._instance = super().__new__(cls)
-            cls._instance._initialized = False
+            with cls._singleton_lock:
+                if cls._instance is None:
+                    cls._instance = super().__new__(cls)
+                    cls._instance._initialized = False
         return cls._instance
 
     def __init__(self, config_path: str | None = None) -> None:
@@ -48,15 +60,17 @@ class Settings:
             logger.critical("Failed to parse default config: %s", e)
             raise
 
-        if config_path and os.path.exists(config_path):
+        config_candidate = Path(config_path).expanduser() if config_path else None
+        if config_candidate and config_candidate.exists():
+            config_resolved = config_candidate.resolve()
             try:
-                with open(config_path) as f:
+                with config_resolved.open() as f:
                     user_config = yaml.safe_load(f)
                 if user_config:
                     self._config = self._deep_merge(self._config, user_config)
-                logger.info("Loaded user config from %s", config_path)
+                logger.info("Loaded user config from %s", config_resolved)
             except yaml.YAMLError as e:
-                logger.error("Failed to parse user config %s: %s", config_path, e)
+                logger.error("Failed to parse user config %s: %s", config_resolved, e)
                 raise
 
         self._apply_env_overrides()
@@ -91,6 +105,11 @@ class Settings:
     def as_dict(self) -> dict:
         """Return the full config as a dictionary."""
         return self._config.copy()
+
+    def replace_config(self, config: dict) -> None:
+        """Replace the entire config, preserving normal validation invariants."""
+        self._config = copy.deepcopy(config)
+        self._validate()
 
     @classmethod
     def reset(cls) -> None:
@@ -133,7 +152,8 @@ class Settings:
                 # Each part can contain single underscores (e.g., log_level)
                 parts = env_key[len(active_prefix) :].lower().split("__")
                 self._set_nested(self._config, parts, env_value)
-                logger.debug("Env override: %s = %s", env_key, env_value)
+                display_value = "***" if _is_sensitive_key(env_key) else env_value
+                logger.debug("Env override: %s = %s", env_key, display_value)
 
     def _set_nested(self, d: dict, keys: list[str], value: str) -> None:
         """Set a nested dictionary value from a list of keys."""

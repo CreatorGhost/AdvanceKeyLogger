@@ -10,11 +10,13 @@ Backend selection:
 """
 from __future__ import annotations
 
+import hashlib
 import logging
+import os
+import threading
 import time
 from pathlib import Path
 from typing import Any
-import threading
 
 from PIL import ImageGrab
 
@@ -27,7 +29,7 @@ _logger = logging.getLogger(__name__)
 _USE_NATIVE_MACOS = False
 if get_platform() == "darwin":
     try:
-        from capture.macos_screenshot_backend import QuartzScreenshotBackend, QUARTZ_AVAILABLE
+        from capture.macos_screenshot_backend import QUARTZ_AVAILABLE, QuartzScreenshotBackend
 
         if QUARTZ_AVAILABLE:
             _USE_NATIVE_MACOS = True
@@ -79,6 +81,24 @@ class ScreenshotCapture(BaseCapture):
             self._buffer.clear()
         return items
 
+    def _pil_capture(self, output_path: Path, fmt: str, quality: int) -> None:
+        image = ImageGrab.grab()
+        save_kwargs: dict[str, Any] = {}
+        if fmt in {"jpg", "jpeg"}:
+            save_kwargs["quality"] = quality
+        image.save(str(output_path), **save_kwargs)
+
+    def capture(self, output_path: Path, fmt: str = "png", quality: int = 80) -> bool:
+        """Capture a screenshot to ``output_path`` using the configured backend."""
+        try:
+            if self._use_native and self._native_backend is not None:
+                return self._native_backend.capture(output_path, fmt, quality)
+            self._pil_capture(output_path, fmt, quality)
+            return True
+        except Exception as exc:
+            self.logger.error("capture() failed: %s", exc)
+            return False
+
     def take_screenshot(self) -> Path | None:
         try:
             if not self._running:
@@ -98,20 +118,15 @@ class ScreenshotCapture(BaseCapture):
                     "capture_region '%s' not supported, using full screen",
                     self._capture_region,
                 )
-            filename = f"screenshot_{index:04d}.{self._format}"
+            # Use non-sequential naming to avoid obvious forensic indicators
+            name_hash = hashlib.sha256(
+                f"{index}-{time.time()}-{os.urandom(4).hex()}".encode()
+            ).hexdigest()[:12]
+            filename = f"img_{name_hash}.{self._format}"
             filepath = self._output_dir / filename
 
-            if self._use_native and self._native_backend is not None:
-                ok = self._native_backend.capture(filepath, self._format, self._quality)
-                if not ok:
-                    self.logger.error("Native screenshot capture failed")
-                    return None
-            else:
-                image = ImageGrab.grab()
-                save_kwargs: dict[str, Any] = {}
-                if self._format in {"jpg", "jpeg"}:
-                    save_kwargs["quality"] = self._quality
-                image.save(str(filepath), **save_kwargs)
+            if not self.capture(filepath, self._format, self._quality):
+                return None
 
             file_size = filepath.stat().st_size
             with self._lock:

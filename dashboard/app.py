@@ -2,20 +2,20 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.middleware.sessions import SessionMiddleware
 from starlette.requests import Request as StarletteRequest
 from starlette.responses import Response as StarletteResponse
-import contextlib
-from contextlib import asynccontextmanager
 
 from config.settings import Settings
 from dashboard.auth import auth_router
@@ -25,12 +25,16 @@ from dashboard.routes.fleet_dashboard_api import router as fleet_dashboard_route
 from dashboard.routes.fleet_ui import router as fleet_ui_router
 from dashboard.routes.pages import pages_router
 from dashboard.routes.session_api import session_api_router
-from dashboard.routes.websocket import ws_router, set_storage_references
+from dashboard.routes.websocket import set_storage_references, ws_router
 
 logger = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).parent
-_INSECURE_DEFAULT = "change-me-in-production"
+_INSECURE_DEFAULT = "CHANGE_ME_IN_PRODUCTION"
+
+
+class FleetConfigurationError(RuntimeError):
+    """Fatal fleet configuration error that must not be downgraded."""
 
 
 @asynccontextmanager
@@ -62,8 +66,8 @@ async def lifespan(app: FastAPI):
     session_store = None
     session_recorder = None
     try:
-        from recording.session_store import SessionStore
         from recording.session_recorder import SessionRecorder
+        from recording.session_store import SessionStore
 
         session_db = settings.get("recording.database_path", "./data/sessions.db")
         session_store = SessionStore(session_db)
@@ -90,19 +94,21 @@ async def lifespan(app: FastAPI):
     controller = None  # Pre-initialize to avoid UnboundLocalError
     if settings.get("fleet.enabled"):
         try:
-            from storage.fleet_storage import FleetStorage
-            from fleet.controller import FleetController
             from fleet.auth import FleetAuth
+            from fleet.controller import FleetController
+            from storage.fleet_storage import FleetStorage
 
             db_path = settings.get("fleet.database_path", "./data/fleet.db")
             fleet_storage = FleetStorage(db_path)
 
             # Auth config
             jwt_secret = settings.get("fleet.auth.jwt_secret", _INSECURE_DEFAULT)
-            if jwt_secret.lower() == _INSECURE_DEFAULT.lower():
-                env = os.environ.get("APP_ENV", "development").lower()
+            allow_default = bool(settings.get("fleet.auth.allow_default_secret", False))
+            env = os.environ.get("APP_ENV", "development").lower()
+            effective_allow_default = allow_default or env == "development"
+            if jwt_secret.lower() == _INSECURE_DEFAULT.lower() and not effective_allow_default:
                 if env != "development":
-                    raise RuntimeError(
+                    raise FleetConfigurationError(
                         "Fleet JWT secret is set to the insecure default. "
                         "Set fleet.auth.jwt_secret in config or APP_ENV=development."
                     )
@@ -111,7 +117,11 @@ async def lifespan(app: FastAPI):
                     "do NOT use in production (APP_ENV=%s)",
                     env,
                 )
-            auth_service = FleetAuth(jwt_secret, storage=fleet_storage)
+            auth_service = FleetAuth(
+                jwt_secret,
+                storage=fleet_storage,
+                allow_default_secret=effective_allow_default,
+            )
 
             # Controller config - copy to avoid mutating Settings._config
             controller_config = dict(settings.get("fleet.controller", {}))
@@ -129,12 +139,21 @@ async def lifespan(app: FastAPI):
                 storage=sqlite_storage,
                 fleet_storage=fleet_storage,
                 fleet_controller=controller,
+                fleet_auth=auth_service,
             )
 
             logger.info("Fleet controller started")
 
+        except FleetConfigurationError:
+            if fleet_storage is not None:
+                with contextlib.suppress(Exception):
+                    fleet_storage.close()
+            app.state.fleet_controller = None
+            app.state.fleet_auth = None
+            app.state.fleet_storage = None
+            raise
         except Exception as e:
-            logger.error(f"Failed to start fleet controller: {e}")
+            logger.error("Failed to start fleet controller: %s", e)
             # Stop controller if it was started (background tasks may be running)
             if controller is not None:
                 with contextlib.suppress(Exception):
@@ -145,6 +164,8 @@ async def lifespan(app: FastAPI):
                     fleet_storage.close()
                 fleet_storage = None
             app.state.fleet_controller = None
+            app.state.fleet_auth = None
+            app.state.fleet_storage = None
             # Still set SQLite storage for WebSocket handlers even if fleet fails
             if sqlite_storage:
                 set_storage_references(storage=sqlite_storage)
@@ -244,6 +265,32 @@ def create_app(secret_key: str = _INSECURE_DEFAULT) -> FastAPI:
         )
 
     app.add_middleware(SessionMiddleware, secret_key=secret_key)
+
+    # CSRF protection middleware for state-changing requests
+    from dashboard.auth import validate_csrf_token as _validate_csrf
+
+    class CSRFMiddleware(BaseHTTPMiddleware):
+        """Validate CSRF token on POST/PUT/DELETE for non-API/non-auth paths."""
+
+        async def dispatch(self, request: StarletteRequest, call_next) -> StarletteResponse:
+            if request.method in ("POST", "PUT", "DELETE"):
+                path = request.url.path
+                # Skip CSRF for login (form submits its own token), API endpoints
+                # using Bearer auth, and WebSocket upgrades
+                if not (
+                    path.startswith("/auth/login")
+                    or path.startswith("/api/v1/fleet/")
+                    or path.startswith("/ws/")
+                ) and not _validate_csrf(request):
+                    from starlette.responses import JSONResponse
+
+                    return JSONResponse(
+                        {"detail": "CSRF token missing or invalid"},
+                        status_code=403,
+                    )
+            return await call_next(request)
+
+    app.add_middleware(CSRFMiddleware)
 
     app.mount(
         "/static",

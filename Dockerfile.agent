@@ -1,0 +1,37 @@
+# Victim Agent Dockerfile
+FROM python:3.11-slim-bookworm
+
+WORKDIR /app
+
+# Install system dependencies for GUI simulation
+RUN apt-get update && apt-get install -y \
+    build-essential \
+    linux-libc-dev \
+    xvfb \
+    x11-utils \
+    xdotool \
+    xclip \
+    scrot \
+    libxi6 \
+    libxtst6 \
+    libxkbcommon-x11-0 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy requirements
+COPY requirements.txt .
+COPY pyproject.toml .
+
+# Install Python dependencies
+RUN pip install --no-cache-dir -e ".[all]"
+
+# Copy application code
+COPY . .
+
+# Create data directories
+RUN mkdir -p /app/data /app/logs
+
+# Set up virtual display for GUI testing
+ENV DISPLAY=:99
+
+# Start Xvfb and agent
+CMD sh -c "Xvfb :99 -screen 0 1024x768x24 > /dev/null 2>&1 & sleep 2 && python main.py -c config/test_config.yaml"

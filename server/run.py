@@ -5,10 +5,8 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-import uvicorn
 import yaml
 
-from server.app import create_app
 from server.keys import generate_server_keypair
 
 
@@ -45,6 +43,10 @@ def main() -> int:
         public_key = generate_server_keypair(key_store_path)
         print(public_key)
         return 0
+
+    import uvicorn
+
+    from server.app import create_app
 
     app = create_app(config)
     ssl_certfile = config.get("ssl_certfile")

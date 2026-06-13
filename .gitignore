@@ -55,3 +55,16 @@ coverage.xml
 
 # PID lock
 *.pid
+
+# Certificates and keys
+*.p12
+*.pfx
+*.jks
+id_rsa*
+
+# Secrets
+secrets.yaml
+secrets.yml
+credentials.*
+config/server_keys.yaml
+config/test_config.generated.yaml

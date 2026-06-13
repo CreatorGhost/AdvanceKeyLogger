@@ -1,0 +1,99 @@
+# Safe Testing Environment for CTF KeyLogger
+# Usage: docker compose -f docker-compose.test.yml up
+
+services:
+  # Attacker Server - receives encrypted data
+  attacker-server:
+    build:
+      context: .
+      dockerfile: Dockerfile.server
+    container_name: ctf_attacker_server
+    ports:
+      - "127.0.0.1:18000:8000"  # E2E collector
+      - "127.0.0.1:18080:8080"  # Dashboard
+    volumes:
+      - ./config:/app/config
+      - ./server_data:/app/server_data
+    environment:
+      - PYTHONUNBUFFERED=1
+      - APP_ENV=test
+      - SVC_STEALTH__ENABLED=false
+      - SVC_FLEET__AUTH__JWT_SECRET=test-jwt-secret-for-ctf-development-only
+      - SVC_FLEET__AUTH__ALLOW_DEFAULT_SECRET=true
+      - SVC_FLEET__SECURITY__REQUIRE_SIGNATURE_VERIFICATION=false
+      - SVC_FLEET__SECURITY__ALLOW_UNSIGNED_DEV=true
+    networks:
+      - ctf_isolated
+      - host_access
+    command:
+      - sh
+      - -c
+      - |
+        ./scripts/prepare-docker-test-config.sh /app/config/server_config.test.yaml /app/config/test_config.yaml /app/config/test_config.generated.yaml /app/config/server_keys.yaml || exit 1
+        python -m server.run --config /app/config/server_config.test.yaml --host 0.0.0.0 --port 8000 &
+        exec python -m dashboard.run --host 0.0.0.0 --port 8080 --enable-fleet --admin-pass testpass123
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f -H 'Authorization: Bearer test-auth-token-for-ctf-development-only' http://localhost:8000/health && curl -f http://localhost:8080/login"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # Victim Agent - simulates target machine
+  victim-agent:
+    build:
+      context: .
+      dockerfile: Dockerfile.agent
+    container_name: ctf_victim_agent
+    depends_on:
+      attacker-server:
+        condition: service_healthy
+    volumes:
+      - ./config:/app/config
+      - ./data:/app/data
+    environment:
+      - PYTHONUNBUFFERED=1
+      - CONSENT=1
+      - DISPLAY=:99  # Virtual display for GUI testing
+    networks:
+      - ctf_isolated
+    command: >
+      sh -c "Xvfb :99 -screen 0 1024x768x24 > /dev/null 2>&1 &
+             sleep 2 && python main.py -c /app/config/test_config.generated.yaml"
+    # Prevent container from exiting
+    stdin_open: true
+    tty: true
+
+  # Test simulator - generates keyboard/mouse events
+  test-simulator:
+    build:
+      context: .
+      dockerfile: Dockerfile.test
+    container_name: ctf_test_simulator
+    depends_on:
+      - victim-agent
+    volumes:
+      - ./tests:/app/tests
+      - ./test_data:/app/test_data
+    environment:
+      - SAFE_TEST_DOCKER=1
+    networks:
+      - ctf_isolated
+    command: >
+      sh -c "Xvfb :99 -screen 0 1024x768x24 > /dev/null 2>&1 &
+             sleep 2 && python -m pytest tests/ -v --tb=short"
+    profiles:
+      - testing  # Only run when explicitly requested
+
+networks:
+  ctf_isolated:
+    driver: bridge
+    internal: true  # NO INTERNET ACCESS - isolated network
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
+  host_access:
+    driver: bridge  # Non-internal bridge for host-published dashboard/API ports
+
+volumes:
+  server_data:
+  agent_data:

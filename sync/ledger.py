@@ -93,7 +93,9 @@ class SyncLedger:
         self._backoff_max = float(cfg.get("retry_backoff_max", 300))
 
         if isinstance(conn, str):
-            self._conn = sqlite3.connect(conn, check_same_thread=False)
+            # Use isolation_level=None (autocommit) so explicit BEGIN statements
+            # don't conflict with Python's implicit transaction management
+            self._conn = sqlite3.connect(conn, check_same_thread=False, isolation_level=None)
             self._conn.execute("PRAGMA journal_mode=WAL")
             self._owns_conn = True
         else:
@@ -102,7 +104,8 @@ class SyncLedger:
 
         self._conn.row_factory = sqlite3.Row
         self._lock = threading.Lock()
-        self._create_tables()
+        with self._lock:
+            self._create_tables()
 
     # ------------------------------------------------------------------
     # Schema
@@ -165,16 +168,24 @@ class SyncLedger:
             if row:
                 return row["id"]
 
-            cursor = self._conn.execute(
-                """INSERT INTO sync_ledger
-                   (capture_id, sync_state, priority, content_hash,
-                    max_attempts, sync_seq, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                (capture_id, SyncState.PENDING.value, priority,
-                 content_hash, self._max_attempts, seq, now),
-            )
-            self._conn.commit()
-            return cursor.lastrowid  # type: ignore[return-value]
+            try:
+                cursor = self._conn.execute(
+                    """INSERT INTO sync_ledger
+                       (capture_id, sync_state, priority, content_hash,
+                        max_attempts, sync_seq, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    (capture_id, SyncState.PENDING.value, priority,
+                     content_hash, self._max_attempts, seq, now),
+                )
+                self._conn.commit()
+                return cursor.lastrowid  # type: ignore[return-value]
+            except sqlite3.IntegrityError:
+                # UNIQUE constraint violation — concurrent insert won the race
+                self._conn.rollback()
+                row = self._conn.execute(
+                    "SELECT id FROM sync_ledger WHERE capture_id = ?", (capture_id,)
+                ).fetchone()
+                return row["id"] if row else 0
 
     def register_batch(self, items: list[dict[str, Any]]) -> int:
         """Register multiple captures at once.  Returns count registered."""
@@ -294,6 +305,36 @@ class SyncLedger:
                 (SyncState.IN_FLIGHT.value, now, batch_id, SyncState.QUEUED.value),
             )
             self._conn.commit()
+
+    def reset_to_pending(self, record_ids: list[int]) -> None:
+        """Reset IN_FLIGHT or QUEUED records back to PENDING after crash recovery."""
+        if not record_ids:
+            return
+        with self._lock:
+            savepoint = f"sync_ledger_reset_{id(self)}"
+            savepoint_active = False
+            try:
+                self._conn.execute(f"SAVEPOINT {savepoint}")
+                savepoint_active = True
+                for record_id in record_ids:
+                    self._conn.execute(
+                        "UPDATE sync_ledger SET sync_state = ?, batch_id = NULL "
+                        "WHERE id = ? AND sync_state IN (?, ?)",
+                        (
+                            SyncState.PENDING.value,
+                            record_id,
+                            SyncState.IN_FLIGHT.value,
+                            SyncState.QUEUED.value,
+                        ),
+                    )
+                self._conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+                savepoint_active = False
+            except Exception:
+                logger.warning("Failed to reset sync ledger records to PENDING", exc_info=True)
+                if savepoint_active:
+                    self._conn.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+                    self._conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+                raise
 
     def mark_synced(self, batch_id: str) -> int:
         """Mark all IN_FLIGHT records in a batch as SYNCED.
@@ -445,5 +486,6 @@ class SyncLedger:
             return cursor.rowcount
 
     def close(self) -> None:
-        if self._owns_conn:
-            self._conn.close()
+        with self._lock:
+            if self._owns_conn:
+                self._conn.close()
