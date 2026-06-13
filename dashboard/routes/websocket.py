@@ -16,7 +16,6 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from fastapi.websockets import WebSocketState
 
-from dashboard.auth import get_current_user
 from config.settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -25,20 +24,45 @@ logger = logging.getLogger(__name__)
 ws_router = APIRouter(tags=["websocket"])
 
 # Module-level cached settings instance to avoid repeated file I/O per call.
-# Loaded lazily on first use.
+# Loaded lazily on first use; refreshed every 60 seconds to avoid stale config.
 _cached_settings: Settings | None = None
+_cached_settings_ts: float = 0.0
+_SETTINGS_CACHE_TTL: float = 60.0
 
 
 def _get_cached_settings() -> Settings:
-    """Return the module-level cached Settings instance (lazy init)."""
-    global _cached_settings
-    if _cached_settings is None:
+    """Return the module-level cached Settings instance (lazy init, 60s TTL)."""
+    global _cached_settings, _cached_settings_ts
+    now = time.time()
+    if _cached_settings is None or (now - _cached_settings_ts) > _SETTINGS_CACHE_TTL:
         _cached_settings = Settings()
+        _cached_settings_ts = now
     return _cached_settings
 
 
 _MAX_WS_CONNECTIONS = 200  # Upper bound on total simultaneous WebSocket connections
 _MAX_WS_MESSAGE_SIZE = 1_048_576  # 1 MB max inbound WebSocket message
+_MAX_JSON_DEPTH = 10  # Maximum nesting depth for incoming JSON messages
+
+
+def _safe_json_loads(data: str) -> Any:
+    """Parse JSON with a nesting-depth limit to prevent DoS via deep structures."""
+    import json as _json
+
+    result = _json.loads(data)
+
+    def _check_depth(obj: Any, depth: int = 0) -> None:
+        if depth > _MAX_JSON_DEPTH:
+            raise ValueError(f"JSON nesting exceeds maximum depth of {_MAX_JSON_DEPTH}")
+        if isinstance(obj, dict):
+            for v in obj.values():
+                _check_depth(v, depth + 1)
+        elif isinstance(obj, list):
+            for v in obj:
+                _check_depth(v, depth + 1)
+
+    _check_depth(result)
+    return result
 
 
 class ConnectionManager:
@@ -258,21 +282,14 @@ def _validate_session_token(token: str) -> str | None:
             else:
                 return session["username"]
 
-    # Fall back to fleet JWT token validation
+    # Fall back to fleet JWT token validation using the app's FleetAuth instance.
+    # Do not instantiate a new FleetAuth here: that would bypass storage-backed
+    # revocation checks configured on the app-owned auth service.
     try:
-        from fleet.auth import FleetAuth
-
-        # Try to get the app's fleet_auth instance via the global fleet_controller reference
-        if _fleet_controller and hasattr(_fleet_controller, "config"):
-            jwt_secret = _fleet_controller.config.get("jwt_secret")
-            if not jwt_secret:
-                return None
-            auth = FleetAuth(jwt_secret, allow_default_secret=True)
-            agent_id = auth.verify_token(token, expected_type="access")
+        if _fleet_auth is not None:
+            agent_id = _fleet_auth.verify_token(token, expected_type="access")
             if agent_id:
                 return agent_id
-    except ImportError:
-        pass
     except Exception:
         pass
 
@@ -299,6 +316,16 @@ async def websocket_dashboard_endpoint(websocket: WebSocket) -> None:
     if not user:
         await websocket.accept()
         await websocket.close(code=4003, reason="Invalid or expired token")
+        return
+
+    # Role check: only dashboard session users may connect to the dashboard WS.
+    # Agent JWT tokens should NOT have access to the dashboard channel.
+    from dashboard.auth import _sessions as _dash_sessions, _sessions_lock as _dash_lock
+    with _dash_lock:
+        is_dashboard_user = token in _dash_sessions
+    if not is_dashboard_user:
+        await websocket.accept()
+        await websocket.close(code=4003, reason="Dashboard access requires a dashboard session")
         return
 
     # connect_dashboard checks the connection limit atomically under the lock.
@@ -393,10 +420,18 @@ async def websocket_agent_endpoint(websocket: WebSocket, agent_id: str) -> None:
         await manager.disconnect(websocket)
 
 
+def _sanitize_log(value: str, max_len: int = 64) -> str:
+    """Sanitize a value for safe log inclusion (prevent log injection)."""
+    sanitized = value.replace("\n", "\\n").replace("\r", "\\r")
+    if len(sanitized) > max_len:
+        sanitized = sanitized[:max_len] + "..."
+    return sanitized
+
+
 async def _process_dashboard_command(data: str, websocket: WebSocket) -> None:
     """Process command from dashboard."""
     try:
-        command = json.loads(data)
+        command = _safe_json_loads(data)
         action = command.get("action")
 
         if action == "get_status":
@@ -405,10 +440,12 @@ async def _process_dashboard_command(data: str, websocket: WebSocket) -> None:
             try:
                 import psutil
 
+                from pathlib import Path as _Path
+                _disk_root = _Path.home().anchor  # "/" on Unix, "C:\\" on Windows
                 system_info = await asyncio.to_thread(lambda: {
                     "cpu_percent": psutil.cpu_percent(interval=0),
                     "memory_percent": psutil.virtual_memory().percent,
-                    "disk_percent": psutil.disk_usage("/").percent,
+                    "disk_percent": psutil.disk_usage(_disk_root).percent,
                 })
             except Exception:
                 pass
@@ -467,10 +504,13 @@ async def _process_dashboard_command(data: str, websocket: WebSocket) -> None:
             await websocket.send_text(json.dumps({"type": "captures", "data": captures}))
 
         else:
-            logger.warning(f"Unknown dashboard command: {action}")
+            safe_action = _sanitize_log(str(action)) if action else "<empty>"
+            logger.warning("Unknown dashboard command: %s", safe_action)
+            response = {"type": "error", "error": f"Unknown command: {safe_action}"}
+            await websocket.send_text(json.dumps(response))
 
-    except json.JSONDecodeError:
-        logger.error("Invalid JSON from dashboard")
+    except (json.JSONDecodeError, ValueError) as exc:
+        logger.error("Invalid JSON from dashboard: %s", type(exc).__name__)
     except Exception as e:
         logger.error(f"Error processing dashboard command: {e}")
 
@@ -478,7 +518,7 @@ async def _process_dashboard_command(data: str, websocket: WebSocket) -> None:
 async def _process_agent_message(data: str, agent_id: str) -> None:
     """Process message from agent."""
     try:
-        message = json.loads(data)
+        message = _safe_json_loads(data)
         message_type = message.get("type")
 
         # ProtocolMessage uses "payload" key, plain messages use "data".
@@ -534,10 +574,11 @@ async def _process_agent_message(data: str, agent_id: str) -> None:
             await _handle_command_response(agent_id, response_data)
 
         else:
-            logger.warning(f"Unknown agent message type: {message_type}")
+            safe_type = _sanitize_log(str(message_type)) if message_type else "<empty>"
+            logger.warning("Unknown agent message type from %s: %s", _sanitize_log(agent_id), safe_type)
 
-    except json.JSONDecodeError:
-        logger.error("Invalid JSON from agent")
+    except (json.JSONDecodeError, ValueError) as exc:
+        logger.error("Invalid JSON from agent %s: %s", _sanitize_log(agent_id), type(exc).__name__)
     except Exception as e:
         logger.error(f"Error processing agent message: {e}")
 
@@ -559,14 +600,16 @@ async def _broadcast_to_agents(message: str) -> None:
 _storage = None
 _fleet_storage = None
 _fleet_controller = None
+_fleet_auth = None
 
 
-def set_storage_references(storage=None, fleet_storage=None, fleet_controller=None):
+def set_storage_references(storage=None, fleet_storage=None, fleet_controller=None, fleet_auth=None):
     """Set storage references for WebSocket handlers."""
-    global _storage, _fleet_storage, _fleet_controller
+    global _storage, _fleet_storage, _fleet_controller, _fleet_auth
     _storage = storage
     _fleet_storage = fleet_storage
     _fleet_controller = fleet_controller
+    _fleet_auth = fleet_auth
 
 
 async def _get_recent_captures() -> list[dict[str, Any]]:

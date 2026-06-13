@@ -30,6 +30,25 @@ wait_for_log() {
     return 1
 }
 
+wait_for_http() {
+    local label="$1"
+    local url="$2"
+    shift 2
+    local deadline=$((SECONDS + 90))
+
+    while (( SECONDS < deadline )); do
+        if curl -fsS "$@" "$url" >/dev/null; then
+            printf 'ok: %s\n' "$label"
+            return 0
+        fi
+        sleep 3
+    done
+
+    printf 'error: timed out waiting for %s\n' "$label" >&2
+    docker compose -f "$COMPOSE_FILE" logs --tail=200 attacker-server >&2 || true
+    return 1
+}
+
 trap cleanup EXIT
 
 if ! docker info >/dev/null 2>&1; then
@@ -45,10 +64,10 @@ printf '==> Starting isolated CTF stack\n'
 docker compose -f "$COMPOSE_FILE" up -d --build
 
 printf '==> Checking host collector health\n'
-curl -fsS -H "Authorization: Bearer $AUTH_TOKEN" "$COLLECTOR_URL/health" >/dev/null
+wait_for_http 'collector health' "$COLLECTOR_URL/health" -H "Authorization: Bearer $AUTH_TOKEN"
 
 printf '==> Checking host dashboard login\n'
-curl -fsS "$DASHBOARD_URL/login" >/dev/null
+wait_for_http 'dashboard login' "$DASHBOARD_URL/login"
 
 printf '==> Checking runtime flow\n'
 wait_for_log 'POST /api/v1/fleet/register HTTP/1.1" 200 OK' 'fleet registration'

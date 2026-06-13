@@ -26,7 +26,7 @@ import logging
 import time
 from typing import Any
 
-from transport import create_transport_for_method, get_transport_class
+from transport import create_transport_for_method
 from transport.base import BaseTransport
 
 logger = logging.getLogger(__name__)
@@ -101,7 +101,7 @@ class FailoverTransport(BaseTransport):
         """Try primary transport, then cascade through fallbacks on failure."""
         # Exponential backoff when entire chain has failed repeatedly
         if self._consecutive_total_failures > 3:
-            backoff = min(2 ** self._consecutive_total_failures, 60)
+            backoff = min(2 ** min(self._consecutive_total_failures, 6), 60)
             logger.debug("Backoff %.1fs before retry (consecutive total failures: %d)",
                          backoff, self._consecutive_total_failures)
             time.sleep(backoff)

@@ -4,7 +4,6 @@ Authentication utilities for fleet agents using JWT.
 
 from __future__ import annotations
 
-import time
 import jwt
 import logging
 import secrets
@@ -35,14 +34,16 @@ class FleetAuth:
         allow_default_secret: bool = False,
     ):
         # Guard against known insecure defaults in production
-        if secret_key in _KNOWN_INSECURE_SECRETS and not allow_default_secret:
+        normalized_secret = secret_key.strip().casefold()
+        insecure_secrets = {secret.casefold() for secret in _KNOWN_INSECURE_SECRETS}
+        if normalized_secret in insecure_secrets and not allow_default_secret:
             raise ValueError(
                 "SECURITY: JWT secret is a known insecure default. "
                 "Set a strong random secret (32+ chars) in fleet.auth.jwt_secret "
                 "or explicitly set fleet.auth.allow_default_secret: true for "
                 "development/testing."
             )
-        if secret_key in _KNOWN_INSECURE_SECRETS:
+        if normalized_secret in insecure_secrets:
             logger.warning(
                 "SECURITY WARNING: Using a known insecure JWT secret. "
                 "This is only acceptable in development/testing."

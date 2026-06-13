@@ -1,76 +1,207 @@
 """
 Fleet agent implementation using REST API.
+
+Production-quality rewrite with:
+- Thread-safe HTTP client (session-per-request)
+- Full token lifecycle with refresh support
+- Proper async architecture with threading.Event shutdown
+- Specific exception handling with stack traces
+- Security hardening (cert pinning, key validation, log sanitization)
+- Audit logging for auth events
+- Robust metrics collection
 """
 
 from __future__ import annotations
 
-import logging
 import asyncio
-import json
 import base64
-import time
+import json
+import logging
 import socket
 import threading
-from typing import Dict, Any, Optional
+import time
+from json import JSONDecodeError
+from typing import Any, Dict, Final, Optional
+
 import requests
+from requests.adapters import HTTPAdapter
+from requests.exceptions import ConnectionError as RequestsConnectionError, Timeout
 
 from agent_controller import (
     Agent,
-    AgentMetadata,
-    AgentCapabilities,
-    Command,
-    CommandPriority,
-    CommandStatus,
-    SecureChannel,
+    AgentCapabilities,  # noqa: F401 – re-exported for downstream consumers
+    AgentMetadata,  # noqa: F401
+    Command,  # noqa: F401
+    CommandPriority,  # noqa: F401
+    CommandStatus,  # noqa: F401
+    SecureChannel,  # noqa: F401
 )
 
 logger = logging.getLogger(__name__)
+audit_logger = logging.getLogger(f"{__name__}.audit")
 
-# Pre-import system metrics at module level (avoid repeated dynamic import in heartbeat loop)
+# ---------------------------------------------------------------------------
+# Constants
+# ---------------------------------------------------------------------------
+
+_MAX_LOG_BODY_CHARS: Final[int] = 200
+"""Maximum characters of an HTTP response body to include in log messages."""
+
+_TOKEN_LOG_PREFIX_LEN: Final[int] = 8
+"""Number of characters to show when logging a redacted token."""
+
+# Pre-import system metrics at module level (avoid repeated dynamic import)
 try:
     from utils.system_info import get_system_metrics as _get_sys_metrics
 except ImportError:
     _get_sys_metrics = None
 
 
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def _truncate(text: str, max_len: int = _MAX_LOG_BODY_CHARS) -> str:
+    """Truncate *text* for safe logging, appending an ellipsis if trimmed."""
+    if len(text) <= max_len:
+        return text
+    return text[:max_len] + "…[truncated]"
+
+
+def _redact_token(token: Optional[str]) -> str:
+    """Return a safely-loggable representation of a token."""
+    if not token:
+        return "<none>"
+    if len(token) <= _TOKEN_LOG_PREFIX_LEN:
+        return "***"
+    return token[:_TOKEN_LOG_PREFIX_LEN] + "***"
+
+
+# ---------------------------------------------------------------------------
+# Certificate fingerprint pinning adapter
+# ---------------------------------------------------------------------------
+
+
+class _FingerprintAdapter(HTTPAdapter):
+    """HTTPS adapter that verifies the server certificate's SHA-256 fingerprint.
+
+    urllib3 natively supports ``assert_fingerprint``; this adapter wires it
+    into the ``requests`` session so every HTTPS request validates the TLS
+    peer certificate against the expected digest.  On mismatch urllib3 raises
+    an ``ssl.SSLError``.
+    """
+
+    def __init__(self, fingerprint: str, **kwargs: Any) -> None:
+        self._fingerprint = fingerprint
+        super().__init__(**kwargs)
+
+    def init_poolmanager(self, *args: Any, **kwargs: Any) -> None:  # type: ignore[override]
+        kwargs["assert_fingerprint"] = self._fingerprint
+        super().init_poolmanager(*args, **kwargs)
+
+
+# ---------------------------------------------------------------------------
+# FleetAgent
+# ---------------------------------------------------------------------------
+
+
 class FleetAgent(Agent):
+    """Agent implementation that communicates via the Fleet REST API.
+
+    All HTTP I/O is performed inside ``run_in_executor`` to avoid blocking
+    the async event loop.  Tokens are guarded by a ``threading.Lock`` and
+    the shutdown signal uses a ``threading.Event`` so it can be raised from
+    any thread.
     """
-    Agent implementation that communicates via Fleet REST API.
-    """
+
+    # ----- construction / teardown ----------------------------------------
 
     def __init__(self, config: Dict[str, Any]) -> None:
         super().__init__(config)
-        self.access_token: Optional[str] = None
-        self.refresh_token: Optional[str] = None
+
+        # --- Token state (guarded by _token_lock) -------------------------
+        self._token_lock = threading.Lock()
+        self._access_token: Optional[str] = None
+        self._refresh_token: Optional[str] = None
+        self._token_expires_at: float = 0.0  # epoch seconds
         self.controller_public_key: Optional[str] = None
 
-        # Ensure controller URL ends without slash
-        url = self.controller_url or "http://localhost:8080/api/v1/fleet"
-        self.controller_url = url.rstrip("/")
+        # --- Controller URL ------------------------------------------------
+        url: str = self.controller_url or "http://localhost:8080/api/v1/fleet"
+        self.controller_url: str = url.rstrip("/")
 
-        # We don't use self.transport for REST API calls
-        # We use direct requests
-        self.session = requests.Session()
-        self._session_lock = threading.Lock()
+        # --- Security: optional certificate fingerprint pinning -----------
+        self._verify_cert_fingerprint: Optional[str] = config.get(
+            "verify_cert_fingerprint"
+        )
 
-        # Thread-safe shutdown event (can be set from any thread)
+        # --- Shutdown event (thread-safe) ----------------------------------
         self._shutdown_event = threading.Event()
 
+        # --- Background task handles (set by start()) ---------------------
+        self._heartbeat_task: Optional[asyncio.Task] = None
+        self._command_listener_task: Optional[asyncio.Task] = None
+
+    # -- Token accessors (thread-safe) -------------------------------------
+
+    def _get_access_token(self) -> Optional[str]:
+        """Return current access token under lock."""
+        with self._token_lock:
+            return self._access_token
+
+    def _get_refresh_token(self) -> Optional[str]:
+        """Return current refresh token under lock."""
+        with self._token_lock:
+            return self._refresh_token
+
+    def _set_tokens(
+        self,
+        access: Optional[str],
+        refresh: Optional[str],
+        expires_in: Optional[float] = None,
+    ) -> None:
+        """Atomically update both tokens and the expiry timestamp."""
+        with self._token_lock:
+            self._access_token = access
+            self._refresh_token = refresh
+            if expires_in is not None and expires_in >= 0:
+                self._token_expires_at = time.monotonic() + expires_in
+            elif access is None:
+                self._token_expires_at = 0.0
+
+    def _is_token_expired(self) -> bool:
+        """Check whether the access token has expired (or will within 30 s)."""
+        with self._token_lock:
+            if self._access_token is None:
+                return True
+            if self._token_expires_at <= 0:
+                return True  # no expiry information – treat as expired to force refresh
+            return time.monotonic() >= (self._token_expires_at - 30)
+
+    def _clear_tokens(self) -> None:
+        """Clear all tokens (e.g. on 401)."""
+        self._set_tokens(None, None, None)
+
+    # ----- Lifecycle ------------------------------------------------------
+
     async def start(self) -> None:
-        """Start the agent service."""
+        """Start the agent: register, then launch background loops."""
         self.running = True
         self.start_time = time.time()
 
-        # Attempt registration
         success = await self._register()
         if not success:
-            logger.error("Initial registration failed. Retrying in background.")
+            logger.error("Initial registration failed – retrying in background.")
 
-        # Start background tasks
-        self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
-        self._command_listener_task = asyncio.create_task(self._command_listener())
+        self._heartbeat_task = asyncio.create_task(
+            self._heartbeat_loop(), name="fleet-heartbeat"
+        )
+        self._command_listener_task = asyncio.create_task(
+            self._command_listener(), name="fleet-cmd-listener"
+        )
 
-        logger.info(f"FleetAgent {self.agent_id} started")
+        logger.info("FleetAgent %s started", self.agent_id)
 
     def request_shutdown(self) -> None:
         """Thread-safe shutdown signal (can be called from any thread)."""
@@ -78,43 +209,69 @@ class FleetAgent(Agent):
         self.running = False
 
     async def stop(self) -> None:
-        """Stop the agent service and cleanup resources."""
+        """Stop the agent and release all resources."""
         self._shutdown_event.set()
         self.running = False
 
         for task in (self._heartbeat_task, self._command_listener_task):
-            if task:
+            if task is not None:
                 task.cancel()
                 try:
                     await task
                 except asyncio.CancelledError:
                     pass
+                except Exception:  # pylint: disable=broad-except
+                    logger.warning(
+                        "Unexpected error while cancelling task %s",
+                        getattr(task, "get_name", lambda: "?")(),
+                        exc_info=True,
+                    )
 
-        # Close HTTP session
-        try:
-            if self.session:
-                self.session.close()
-        finally:
-            logger.info(f"FleetAgent {self.agent_id} stopped")
+        logger.info("FleetAgent %s stopped", self.agent_id)
 
-    async def _request(self, method: str, endpoint: str, **kwargs) -> Optional[requests.Response]:
-        """Perform async HTTP request with optional signing."""
+    # ----- HTTP transport -------------------------------------------------
+
+    def _make_session(self) -> requests.Session:
+        """Create a fresh, short-lived ``requests.Session``.
+
+        If ``verify_cert_fingerprint`` is configured, an SSL adapter with
+        fingerprint verification would be attached here.  The session is
+        always closed by the caller in a ``finally`` block.
+        """
+        session = requests.Session()
+        if self._verify_cert_fingerprint:
+            # Attach a transport adapter that pins the server cert by
+            # SHA-256 fingerprint.  urllib3 will raise ssl.SSLError on
+            # mismatch during the TLS handshake.
+            adapter = _FingerprintAdapter(self._verify_cert_fingerprint)
+            session.mount("https://", adapter)
+            session.verify = True
+        return session
+
+    async def _request(
+        self, method: str, endpoint: str, *, skip_auth: bool = False, **kwargs: Any
+    ) -> Optional[requests.Response]:
+        """Perform an HTTP request on the executor (non-blocking).
+
+        A new ``requests.Session`` is created and closed per call to avoid
+        cross-thread sharing.  The ``Authorization`` header is attached from
+        the current token under lock unless *skip_auth* is ``True``.
+        """
         url = f"{self.controller_url}{endpoint}"
 
-        headers = kwargs.pop("headers", {})
-        if self.access_token is not None:
-            headers["Authorization"] = f"Bearer {self.access_token}"
-        else:
-            logger.debug("No access token available for request to %s", endpoint)
+        headers: Dict[str, str] = kwargs.pop("headers", {})
+        if not skip_auth:
+            token = self._get_access_token()
+            if token is not None:
+                headers["Authorization"] = f"Bearer {token}"
+            else:
+                logger.debug("No access token for request to %s", endpoint)
 
-        # Add default timeout
         if "timeout" not in kwargs:
             kwargs["timeout"] = 10
 
-        # Sign request body if we have a private key and signing is enabled.
-        # Pre-serialize to deterministic bytes so the signature matches what the
-        # server will verify against the raw request body.
-        sign_requests = self.config.get("sign_requests", False)
+        # Request signing (deterministic JSON for signature verification)
+        sign_requests: bool = self.config.get("sign_requests", False)
         json_body = kwargs.get("json")
         if sign_requests and json_body and self.private_key:
             body_bytes = json.dumps(
@@ -122,37 +279,57 @@ class FleetAgent(Agent):
             ).encode("utf-8")
             signature = self.secure_channel.sign(body_bytes)
             headers["X-Signature"] = base64.b64encode(signature).decode("ascii")
-            # Send pre-serialized bytes instead of letting requests re-serialize
             kwargs.pop("json", None)
             kwargs["data"] = body_bytes
             headers["Content-Type"] = "application/json"
 
         loop = asyncio.get_running_loop()
 
-        def _do_req():
+        def _do_request() -> Optional[requests.Response]:
+            session = self._make_session()
             try:
-                with self._session_lock:
-                    return self.session.request(method, url, headers=headers, **kwargs)
-            except Exception as e:
-                logger.error(f"Request failed: {method} {url} - {e}")
+                return session.request(method, url, headers=headers, **kwargs)
+            except RequestsConnectionError:
+                logger.error(
+                    "Connection error: %s %s", method, url, exc_info=True
+                )
                 return None
+            except Timeout:
+                logger.error(
+                    "Request timed out: %s %s", method, url, exc_info=True
+                )
+                return None
+            except OSError:
+                logger.error(
+                    "OS-level network error: %s %s", method, url, exc_info=True
+                )
+                return None
+            finally:
+                try:
+                    session.close()
+                except Exception:
+                    logger.debug("Failed to close request session", exc_info=True)
 
-        return await loop.run_in_executor(None, _do_req)
+        return await loop.run_in_executor(None, _do_request)
+
+    # ----- Registration & token refresh -----------------------------------
 
     async def _register(self) -> bool:
-        """Register with the controller via REST API."""
+        """Register with the fleet controller via REST API."""
         try:
             loop = asyncio.get_running_loop()
-            ip_address = await loop.run_in_executor(
+            ip_address: str = await loop.run_in_executor(
                 None, lambda: socket.gethostbyname(socket.gethostname())
             )
 
-            payload = {
+            payload: Dict[str, Any] = {
                 "agent_id": self.agent_id,
                 "hostname": self.hostname,
                 "platform": self.platform,
                 "version": self.version,
-                "public_key": self.public_key.decode("utf-8") if self.public_key else "",
+                "public_key": (
+                    self.public_key.decode("utf-8") if self.public_key else ""
+                ),
                 "capabilities": {
                     "keylogging": self.capabilities.keylogging,
                     "screenshots": self.capabilities.screenshots,
@@ -165,168 +342,362 @@ class FleetAgent(Agent):
                     "network_sniff": self.capabilities.network_sniff,
                     "shell_access": self.capabilities.shell_access,
                 },
-                "metadata": {"mac_address": self.mac_address},
+                "metadata": {
+                    "mac_address": self.mac_address,
+                    "ip_address": ip_address,
+                },
             }
 
             resp = await self._request("POST", "/register", json=payload)
 
-            if resp and resp.status_code == 200:
-                data = resp.json()
+            if resp is not None and resp.status_code == 200:
+                try:
+                    data: Dict[str, Any] = resp.json()
+                except JSONDecodeError:
+                    logger.error(
+                        "Registration response is not valid JSON: %s",
+                        _truncate(resp.text),
+                    )
+                    return False
+
                 access = data.get("access_token")
                 refresh = data.get("refresh_token")
+                expires_in = data.get("expires_in")  # seconds
+
                 if not access:
                     logger.error("Registration response missing access_token")
+                    audit_logger.error(
+                        "REGISTER FAIL agent=%s reason=missing_access_token",
+                        self.agent_id,
+                    )
                     return False
-                if not refresh:
-                    logger.warning("Registration response missing refresh_token")
-                self.access_token = access
-                self.refresh_token = refresh
 
-                # Gap 4: Secure Channel Handshake
+                if not refresh:
+                    logger.warning(
+                        "Registration response missing refresh_token – "
+                        "token refresh will not be available"
+                    )
+
+                self._set_tokens(access, refresh, expires_in)
+
+                # --- controller public key (REQUIRED for secure channel) ---
                 controller_key = data.get("controller_public_key")
-                if controller_key:
-                    self.controller_public_key = controller_key
-                    self.secure_channel.set_remote_key(controller_key.encode())
-                    logger.info("Secure channel established with controller")
+                if not controller_key:
+                    logger.error(
+                        "Registration response missing controller_public_key – "
+                        "aborting (potential MITM)"
+                    )
+                    audit_logger.error(
+                        "REGISTER FAIL agent=%s reason=missing_controller_public_key",
+                        self.agent_id,
+                    )
+                    self._clear_tokens()
+                    return False
+
+                self.controller_public_key = controller_key
+                self.secure_channel.set_remote_key(controller_key.encode())
+                logger.info("Secure channel established with controller")
 
                 self.registered = True
-                logger.info(f"Agent {self.agent_id} registered successfully")
+                audit_logger.info(
+                    "REGISTER OK agent=%s token=%s",
+                    self.agent_id,
+                    _redact_token(access),
+                )
+                logger.info("Agent %s registered successfully", self.agent_id)
                 return True
-            else:
-                logger.error(f"Registration failed: {resp.status_code if resp else 'No response'}")
-                if resp:
-                    logger.error(resp.text)
-                return False
 
-        except Exception as e:
-            logger.error(f"Registration error: {e}")
+            # Non-200 response
+            status = resp.status_code if resp else "no_response"
+            body = _truncate(resp.text) if resp else ""
+            logger.error("Registration failed: status=%s body=%s", status, body)
+            audit_logger.error(
+                "REGISTER FAIL agent=%s status=%s", self.agent_id, status
+            )
             return False
+
+        except RequestsConnectionError:
+            logger.error("Registration connection error", exc_info=True)
+            audit_logger.error(
+                "REGISTER FAIL agent=%s reason=connection_error", self.agent_id
+            )
+            return False
+        except Timeout:
+            logger.error("Registration timed out", exc_info=True)
+            audit_logger.error(
+                "REGISTER FAIL agent=%s reason=timeout", self.agent_id
+            )
+            return False
+        except Exception:  # pylint: disable=broad-except
+            logger.error("Registration error", exc_info=True)
+            audit_logger.error(
+                "REGISTER FAIL agent=%s reason=unexpected", self.agent_id
+            )
+            return False
+
+    async def _refresh_access_token(self) -> bool:
+        """Attempt to refresh the access token using the refresh token.
+
+        Returns ``True`` if a new access token was obtained, ``False`` if
+        the caller should fall back to full re-registration.
+        """
+        refresh = self._get_refresh_token()
+        if not refresh:
+            logger.debug("No refresh token available – cannot refresh")
+            return False
+
+        try:
+            payload = {
+                "agent_id": self.agent_id,
+                "refresh_token": refresh,
+            }
+            resp = await self._request(
+                "POST", "/token/refresh", skip_auth=True, json=payload
+            )
+
+            if resp is not None and resp.status_code == 200:
+                try:
+                    data = resp.json()
+                except JSONDecodeError:
+                    logger.warning(
+                        "Token refresh response is not valid JSON: %s",
+                        _truncate(resp.text),
+                    )
+                    return False
+
+                new_access = data.get("access_token")
+                new_refresh = data.get("refresh_token", refresh)
+                expires_in = data.get("expires_in")
+
+                if not new_access:
+                    logger.warning("Token refresh response missing access_token")
+                    return False
+
+                self._set_tokens(new_access, new_refresh, expires_in)
+                audit_logger.info(
+                    "TOKEN_REFRESH OK agent=%s token=%s",
+                    self.agent_id,
+                    _redact_token(new_access),
+                )
+                logger.info("Access token refreshed successfully")
+                return True
+
+            status = resp.status_code if resp else "no_response"
+            logger.warning("Token refresh failed: status=%s", status)
+            audit_logger.warning(
+                "TOKEN_REFRESH FAIL agent=%s status=%s", self.agent_id, status
+            )
+            return False
+
+        except (RequestsConnectionError, Timeout):
+            logger.warning("Token refresh network error", exc_info=True)
+            return False
+        except Exception:  # pylint: disable=broad-except
+            logger.warning("Token refresh unexpected error", exc_info=True)
+            return False
+
+    async def _ensure_authenticated(self) -> bool:
+        """Ensure we have a valid access token.
+
+        Tries, in order:
+        1. Current token is still valid → return True
+        2. Refresh the token → return True
+        3. Full re-registration → return result
+        """
+        if not self._is_token_expired():
+            return True
+
+        logger.info("Access token expired or missing – attempting refresh")
+        if await self._refresh_access_token():
+            return True
+
+        logger.info("Refresh failed – falling back to re-registration")
+        self.registered = False
+        return await self._register()
+
+    # ----- Background loops -----------------------------------------------
 
     async def _heartbeat_loop(self) -> None:
         """Send periodic heartbeats via REST."""
-        while self.running and not self._shutdown_event.is_set():
-            try:
-                if not self.registered:
-                    if await self._register():
-                        pass
-                    else:
-                        await asyncio.sleep(self.reconnect_interval)
-                        continue
+        try:
+            while not self._shutdown_event.is_set():
+                try:
+                    await self._heartbeat_tick()
+                    await asyncio.sleep(self.heartbeat_interval)
+                except (RequestsConnectionError, Timeout):
+                    logger.error("Heartbeat network error", exc_info=True)
+                    await asyncio.sleep(5)
+                except Exception:  # pylint: disable=broad-except
+                    logger.error("Heartbeat loop error", exc_info=True)
+                    await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            logger.debug("Heartbeat loop cancelled – cleaning up")
 
-                self.uptime = time.time() - self.start_time
+    async def _heartbeat_tick(self) -> None:
+        """Execute a single heartbeat cycle (extracted for clean cancellation)."""
+        if not self.registered:
+            if not await self._register():
+                await asyncio.sleep(self.reconnect_interval)
+                return
 
-                metrics = await asyncio.get_running_loop().run_in_executor(None, self._get_system_metrics)
+        # Proactively refresh token if close to expiry
+        if self._is_token_expired():
+            await self._ensure_authenticated()
+            if not self.registered:
+                await asyncio.sleep(self.reconnect_interval)
+                return
 
-                payload = {
-                    "status": "ONLINE",
-                    "uptime": self.uptime,
-                    "metrics": {
-                        "cpu": metrics.get("cpu_percent", 0),
-                        "memory": metrics.get("memory_percent", 0),
-                        "memory_mb": metrics.get("memory_mb", 0),
-                        "disk_percent": metrics.get("disk_percent", 0),
-                        "disk_free_gb": metrics.get("disk_free_gb", 0),
-                    },
-                }
+        self.uptime = time.time() - self.start_time
 
-                resp = await self._request("POST", "/heartbeat", json=payload)
+        metrics = await asyncio.get_running_loop().run_in_executor(
+            None, self._get_system_metrics
+        )
 
-                if resp and resp.status_code == 401:
-                    logger.warning("Heartbeat unauthorized, re-registering...")
-                    self.registered = False
-                    self.access_token = None
-                elif not resp or resp.status_code != 200:
-                    logger.warning("Heartbeat failed")
+        if metrics is not None:
+            metrics_payload: Dict[str, Any] = {
+                "cpu": metrics.get("cpu_percent"),
+                "memory": metrics.get("memory_percent"),
+                "memory_mb": metrics.get("memory_mb"),
+                "disk_percent": metrics.get("disk_percent"),
+                "disk_free_gb": metrics.get("disk_free_gb"),
+            }
+        else:
+            metrics_payload = {}
 
-                await asyncio.sleep(self.heartbeat_interval)
+        payload: Dict[str, Any] = {
+            "status": "ONLINE",
+            "uptime": self.uptime,
+            "metrics": metrics_payload,
+        }
 
-            except asyncio.CancelledError:
-                break
-            except Exception as e:
-                logger.error(f"Heartbeat loop error: {e}")
-                await asyncio.sleep(5)
+        resp = await self._request("POST", "/heartbeat", json=payload)
+
+        if resp is not None and resp.status_code == 401:
+            logger.warning("Heartbeat returned 401 – re-authenticating")
+            audit_logger.warning("HEARTBEAT 401 agent=%s", self.agent_id)
+            self.registered = False
+            self._clear_tokens()
+        elif resp is None or resp.status_code != 200:
+            status = resp.status_code if resp else "no_response"
+            logger.warning("Heartbeat failed: status=%s", status)
+            audit_logger.warning(
+                "HEARTBEAT FAIL agent=%s status=%s",
+                self.agent_id,
+                status,
+            )
 
     async def _command_listener(self) -> None:
-        """Poll for commands."""
-        while self.running and not self._shutdown_event.is_set():
-            try:
-                if not self.registered:
+        """Poll the controller for pending commands."""
+        try:
+            while not self._shutdown_event.is_set():
+                try:
+                    await self._command_poll_tick()
+                    await asyncio.sleep(5)  # poll interval
+                except (RequestsConnectionError, Timeout):
+                    logger.error("Command listener network error", exc_info=True)
                     await asyncio.sleep(5)
-                    continue
+                except Exception:  # pylint: disable=broad-except
+                    logger.error("Command listener error", exc_info=True)
+                    await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            logger.debug("Command listener cancelled – cleaning up")
 
-                resp = await self._request("GET", "/commands")
+    async def _command_poll_tick(self) -> None:
+        """Execute a single command-poll cycle (extracted for clean cancellation)."""
+        if not self.registered:
+            await asyncio.sleep(5)
+            return
 
-                if resp and resp.status_code == 200:
-                    try:
-                        data = resp.json()
-                    except (ValueError, Exception):
-                        logger.warning("Invalid JSON in command poll response")
-                        data = {}
-                    commands = data.get("commands", [])
+        resp = await self._request("GET", "/commands")
 
-                    for cmd_data in commands:
-                        await self._process_command(cmd_data)
-                elif resp and resp.status_code == 401:
-                    self.registered = False
+        if resp is not None and resp.status_code == 200:
+            try:
+                data = resp.json()
+            except JSONDecodeError:
+                logger.warning(
+                    "Invalid JSON in command poll: %s",
+                    _truncate(resp.text),
+                )
+                data = {}
 
-                await asyncio.sleep(5)  # Poll interval
+            commands = data.get("commands", [])
+            for cmd_data in commands:
+                await self._process_command(cmd_data)
 
-            except asyncio.CancelledError:
-                break
-            except Exception as e:
-                logger.error(f"Command listener error: {e}")
-                await asyncio.sleep(5)
+        elif resp is not None and resp.status_code == 401:
+            logger.warning("Command poll returned 401 – re-authenticating")
+            self.registered = False
+            self._clear_tokens()
+
+    # ----- Command processing ---------------------------------------------
 
     async def _process_command(self, cmd_data: Dict[str, Any]) -> None:
-        """Process a received command."""
-        cmd_id = cmd_data.get("command_id")
-        action = cmd_data.get("action", "")
-        params = cmd_data.get("parameters", {})
+        """Process a single received command and POST the result back."""
+        cmd_id: Optional[str] = cmd_data.get("command_id")
+        action: str = cmd_data.get("action", "")
+        params: Dict[str, Any] = cmd_data.get("parameters", {})
 
-        logger.info(f"Received command {cmd_id}: {action}")
+        logger.info("Received command %s: %s", cmd_id, action)
 
         handler = self.command_handlers.get(action) if action else None
         success = False
-        result = {}
-        error = None
+        result: Dict[str, Any] = {}
+        error: Optional[str] = None
 
         if handler:
             try:
-                # Run handler in thread if it's blocking?
-                # Most handlers in Agent are synchronous.
-                # Use executor
                 loop = asyncio.get_running_loop()
                 result = await loop.run_in_executor(None, handler, params)
                 success = True
-            except Exception as e:
-                error = str(e)
-                logger.error(f"Command execution failed: {e}")
+            except Exception:  # pylint: disable=broad-except
+                error = "Command execution failed"
+                logger.error(
+                    "Command %s (%s) execution failed", cmd_id, action,
+                    exc_info=True,
+                )
         else:
             error = f"Unknown action: {action}"
 
-        # Send response with retry
-        resp_payload = {"result": result, "success": success, "error": error}
+        resp_payload: Dict[str, Any] = {
+            "result": result,
+            "success": success,
+            "error": error,
+        }
 
         max_retries = 3
         for attempt in range(max_retries):
-            resp = await self._request("POST", f"/commands/{cmd_id}/response", json=resp_payload)
+            resp = await self._request(
+                "POST", f"/commands/{cmd_id}/response", json=resp_payload
+            )
             if resp is not None and resp.status_code < 500:
                 break
             if attempt < max_retries - 1:
-                await asyncio.sleep(2 ** attempt)
+                await asyncio.sleep(2**attempt)
                 logger.warning(
                     "Retrying command response for %s (attempt %d/%d)",
-                    cmd_id, attempt + 2, max_retries,
+                    cmd_id,
+                    attempt + 2,
+                    max_retries,
                 )
             else:
-                logger.error("Failed to deliver command response for %s after %d attempts", cmd_id, max_retries)
+                logger.error(
+                    "Failed to deliver command response for %s after %d attempts",
+                    cmd_id,
+                    max_retries,
+                )
+
+    # ----- System metrics -------------------------------------------------
 
     @staticmethod
-    def _get_system_metrics() -> dict:
-        """Get system metrics using pre-imported function."""
+    def _get_system_metrics() -> Optional[Dict[str, Any]]:
+        """Collect system metrics.
+
+        Returns ``None`` on failure instead of fake zeroes so the caller
+        can decide how to handle missing data.
+        """
         if _get_sys_metrics is not None:
             try:
                 return _get_sys_metrics()
-            except Exception:
-                pass
-        return {"cpu_percent": 0, "memory_percent": 0}
+            except Exception:  # pylint: disable=broad-except
+                logger.warning("System metrics collection failed", exc_info=True)
+        return None

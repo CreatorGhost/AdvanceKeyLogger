@@ -6,12 +6,15 @@ Uploads report bytes to an FTP server.
 from __future__ import annotations
 
 import io
+import logging
 from ftplib import FTP, FTP_TLS
 from typing import Any
 
 from transport import register_transport
 from transport.base import BaseTransport
 from utils.resilience import retry
+
+logger = logging.getLogger(__name__)
 
 
 @register_transport("ftp")
@@ -45,7 +48,7 @@ class FTPTransport(BaseTransport):
             try:
                 ftp.close()
             except Exception:
-                pass
+                logger.debug("Failed to close FTP connection after connect error", exc_info=True)
             raise
         self._ftp = ftp
         if self._remote_dir:

@@ -67,9 +67,9 @@ setup_docker() {
     print_success "Docker is available"
 
     # Generate server keys and sync the agent config public key.
-    python3 -m venv venv 2>/dev/null || true
-    source venv/bin/activate 2>/dev/null || true
-    pip install -q pyyaml cryptography
+    python3 -m venv venv
+    source venv/bin/activate
+    python3 -m pip install -q pyyaml cryptography
     PYTHON=python3 ./scripts/prepare-docker-test-config.sh \
         config/server_config.test.yaml \
         config/test_config.yaml \

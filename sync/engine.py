@@ -207,10 +207,11 @@ class SyncEngine:
 
     def stop(self) -> None:
         """Graceful shutdown."""
-        self._connectivity.stop()
-        self._checkpoint.prune()
-        self._ledger.purge_synced()
-        self._sync_conn.close()
+        with self._sync_lock:
+            self._connectivity.stop()
+            self._checkpoint.prune()
+            self._ledger.purge_synced()
+            self._sync_conn.close()
         logger.info("SyncEngine stopped")
 
     # ------------------------------------------------------------------
@@ -430,10 +431,14 @@ class SyncEngine:
         """
         with self._sync_lock:
             old_mode = self._mode
+            old_backoff_until = self._backoff_until
             self._mode = "immediate"
             self._backoff_until = 0  # clear any backoff
             try:
-                return self._process_pending_locked()
+                synced = self._process_pending_locked()
+                if not synced and self._backoff_until == 0:
+                    self._backoff_until = old_backoff_until
+                return synced
             finally:
                 self._mode = old_mode
 

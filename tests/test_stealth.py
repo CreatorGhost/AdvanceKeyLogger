@@ -15,13 +15,11 @@ from __future__ import annotations
 import logging
 import os
 import platform
-import stat
 import sys
 import tempfile
 import threading
 import time
 from pathlib import Path
-from unittest import mock
 
 import pytest
 

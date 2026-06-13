@@ -14,11 +14,9 @@ import logging
 import secrets
 import threading
 import time
-from collections import deque
 from enum import Enum
 from typing import Any, Union
 
-import redis
 from redis.asyncio import Redis
 from transport import register_transport
 from transport.base import BaseTransport
@@ -104,7 +102,12 @@ class RedisQueue:
             return
 
         try:
-            self._redis = Redis.from_url(self.redis_url, decode_responses=True)
+            self._redis = Redis.from_url(
+                self.redis_url,
+                decode_responses=True,
+                socket_connect_timeout=5,
+                socket_timeout=5,
+            )
             await self._redis.ping()
             self._initialized = True
             logger.info(f"Redis queue initialized: {self.redis_url}")
@@ -140,7 +143,16 @@ class RedisQueue:
                 await self._redis.hset(index_key, message.message_id, member)
                 # Remove expired entries
                 now = time.time()
+                expired_members = await self._redis.zrangebyscore(queue_key, "-inf", now)
                 await self._redis.zremrangebyscore(queue_key, "-inf", now)
+                for expired_member in expired_members:
+                    try:
+                        expired_data = json.loads(expired_member)
+                        expired_id = expired_data.get("message", {}).get("message_id")
+                        if expired_id:
+                            await self._redis.hdel(index_key, expired_id)
+                    except (json.JSONDecodeError, TypeError):
+                        continue
 
             logger.debug(f"Published message to channel {channel}")
             return True
@@ -173,10 +185,20 @@ class RedisQueue:
 
         try:
             queue_key = f"{self.queue_prefix}:queue:{channel}"
+            index_key = f"{self.queue_prefix}:idx:{channel}"
 
             # Prune expired entries before fetching
             now = time.time()
+            expired_members = await self._redis.zrangebyscore(queue_key, "-inf", now)
             await self._redis.zremrangebyscore(queue_key, "-inf", now)
+            for expired_member in expired_members:
+                try:
+                    expired_data = json.loads(expired_member)
+                    expired_id = expired_data.get("message", {}).get("message_id")
+                    if expired_id:
+                        await self._redis.hdel(index_key, expired_id)
+                except (json.JSONDecodeError, TypeError):
+                    continue
 
             # Get messages with scores (expiry timestamps)
             messages = await self._redis.zrange(queue_key, 0, limit - 1, withscores=True)
@@ -219,9 +241,9 @@ class RedisQueue:
             # Fast path: O(1) lookup via the hash index
             member = await self._redis.hget(index_key, message_id)
             if member is not None:
-                await self._redis.zrem(queue_key, member)
+                removed_count = await self._redis.zrem(queue_key, member)
                 await self._redis.hdel(index_key, message_id)
-                removed = True
+                removed = bool(removed_count)
             else:
                 # Slow path / fallback: O(n) scan of the sorted set.
                 # This handles messages enqueued before the hash index existed.
@@ -230,8 +252,9 @@ class RedisQueue:
                     try:
                         member_data = json.loads(m)
                         if member_data.get("message", {}).get("message_id") == message_id:
-                            await self._redis.zrem(queue_key, m)
-                            removed = True
+                            removed_count = await self._redis.zrem(queue_key, m)
+                            await self._redis.hdel(index_key, message_id)
+                            removed = bool(removed_count)
                             break
                     except (json.JSONDecodeError, TypeError):
                         continue
@@ -343,11 +366,27 @@ class RedisTransport(BaseTransport):
             self._connected_event.set()
             logger.info(f"Redis transport connected to {self._channel}")
 
+            # Schedule periodic health check to detect dead pubsub connections
+            self._loop.create_task(self._pubsub_health_check())
+
         except Exception as e:
             logger.error(f"Failed to connect Redis transport: {e}")
             self._connected = False
             self._connected_event.clear()
             raise
+
+    async def _pubsub_health_check(self) -> None:
+        """Periodically ping pubsub to detect dead connections."""
+        while self._connected and self._pubsub:
+            try:
+                await asyncio.sleep(30)
+                if self._pubsub and self._connected:
+                    await self._pubsub.ping()
+            except Exception as e:
+                logger.warning("Pubsub health check failed: %s — reconnecting", e)
+                self._connected = False
+                self._connected_event.clear()
+                break
 
     def disconnect(self) -> None:
         """Disconnect from Redis."""

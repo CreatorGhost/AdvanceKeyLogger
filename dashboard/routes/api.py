@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import platform
 import time
 from datetime import datetime
 from pathlib import Path
@@ -38,6 +37,36 @@ api_router = APIRouter(tags=["api"])
 
 _start_time = time.time()
 
+# Cached storage size calculation (30-second TTL to avoid rglob on every call)
+_storage_cache: dict[str, Any] = {"value": 0, "ts": 0.0}
+_STORAGE_CACHE_TTL = 30.0
+
+
+def _calc_storage_cached() -> int:
+    now = time.time()
+    if now - _storage_cache["ts"] < _STORAGE_CACHE_TTL:
+        return _storage_cache["value"]
+    data_dir = Path("data")
+    if data_dir.exists():
+        total = sum(f.stat().st_size for f in data_dir.rglob("*") if f.is_file())
+    else:
+        total = 0
+    _storage_cache["value"] = total
+    _storage_cache["ts"] = now
+    return total
+
+# Allowed capture types for whitelisting
+_ALLOWED_CAPTURE_TYPES = {
+    "audio",
+    "clipboard",
+    "keystroke",
+    "mouse",
+    "raw_payload",
+    "screenshot",
+    "unknown",
+    "window",
+}
+
 
 def _require_api_auth(request: Request) -> None:
     """Raise 401 if not authenticated."""
@@ -67,14 +96,8 @@ async def system_status(request: Request) -> dict[str, Any]:
         cpu_pct = await asyncio.to_thread(_proc.cpu_percent, 0.1)
         mem_mb = round(_proc.memory_info().rss / 1024 / 1024, 1)
 
-    # Check storage (offload blocking rglob + stat to thread)
-    def _calc_storage() -> int:
-        data_dir = Path("data")
-        if data_dir.exists():
-            return sum(f.stat().st_size for f in data_dir.rglob("*") if f.is_file())
-        return 0
-
-    storage_used = await asyncio.to_thread(_calc_storage)
+    # Check storage (offload blocking rglob + stat to thread, cached 30s)
+    storage_used = await asyncio.to_thread(_calc_storage_cached)
 
     # Check SQLite — reuse app-state instance if available
     db_path = _get_db_path(request)
@@ -101,9 +124,6 @@ async def system_status(request: Request) -> dict[str, Any]:
         "uptime": f"{hours}h {minutes}m {seconds}s",
         "uptime_seconds": int(uptime),
         "system": {
-            "hostname": platform.node(),
-            "os": f"{platform.system()} {platform.release()}",
-            "python": platform.python_version(),
             "cpu_percent": cpu_pct,
             "memory_mb": mem_mb,
         },
@@ -131,6 +151,10 @@ async def list_captures(
     """List captured data from SQLite."""
     _require_api_auth(request)
 
+    # Validate capture_type against whitelist to prevent unexpected values
+    if capture_type is not None and capture_type not in _ALLOWED_CAPTURE_TYPES:
+        raise HTTPException(status_code=400, detail=f"Invalid capture_type: {capture_type}")
+
     db_path = _get_db_path(request)
     if not db_path.exists():
         return {"items": [], "total": 0, "limit": limit, "offset": offset}
@@ -143,24 +167,32 @@ async def list_captures(
             db = SQLiteStorage(str(db_path))
             close_after = True
         try:
-            total_c = db.count_total()
-            rows = db.get_pending(limit=limit)
+            where_clause = " WHERE type = ?" if capture_type else ""
+            params: list[Any] = [capture_type] if capture_type else []
+            count_rows = db.execute_query(
+                f"SELECT COUNT(*) FROM captures{where_clause}", params
+            )
+            total_c = int(count_rows[0][0]) if count_rows else 0
+            rows = db.execute_query(
+                "SELECT id, type, data, timestamp, sent "
+                f"FROM captures{where_clause} "
+                "ORDER BY timestamp DESC LIMIT ? OFFSET ?",
+                [*params, limit, offset],
+            )
             items_out: list[dict[str, Any]] = []
             for row in rows:
-                data_val = row["data"]
+                row_id, row_type, data_val, row_timestamp, sent = row
                 item = {
-                    "id": row["id"],
-                    "capture_type": row["type"],
+                    "id": row_id,
+                    "capture_type": row_type,
                     "data": (data_val[:500] if isinstance(data_val, str) else str(data_val)[:500]),
                     "timestamp": (
-                        datetime.fromtimestamp(row["timestamp"]).isoformat()
-                        if row.get("timestamp")
+                        datetime.fromtimestamp(row_timestamp).isoformat()
+                        if row_timestamp
                         else None
                     ),
-                    "status": row.get("status", "pending"),
+                    "status": "sent" if sent else "pending",
                 }
-                if capture_type and item["capture_type"] != capture_type:
-                    continue
                 items_out.append(item)
             return total_c, items_out
         finally:
@@ -237,9 +269,12 @@ async def get_screenshot(request: Request, filename: str) -> Any:
         except ValueError:
             raise HTTPException(status_code=400, detail="Invalid filename")
 
-        # Additional checks for safety
+        # Additional checks for safety — reject symlinks to prevent traversal via symlink
         if not requested_path.exists():
             raise HTTPException(status_code=404, detail="Screenshot not found")
+
+        if requested_path.is_symlink():
+            raise HTTPException(status_code=400, detail="Invalid filename")
 
         if not requested_path.is_file():
             raise HTTPException(status_code=400, detail="Invalid filename")

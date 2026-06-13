@@ -48,7 +48,7 @@ class KeyStore:
                 handle.write(encoded)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.rename(tmp_path, str(path))
+            os.replace(tmp_path, str(path))
             # fsync the directory to ensure the rename is durable
             try:
                 dir_fd = os.open(str(self._base_path), os.O_RDONLY)
@@ -86,7 +86,7 @@ class KeyStore:
                 json.dump(data, handle, ensure_ascii=True, indent=2)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.rename(tmp_path, str(path))
+            os.replace(tmp_path, str(path))
             try:
                 dir_fd = os.open(str(self._base_path), os.O_RDONLY)
                 os.fsync(dir_fd)
@@ -101,10 +101,24 @@ class KeyStore:
                 with _suppress_oserror:
                     os.close(dir_fd)
 
+    @staticmethod
+    def _validate_name(name: str) -> None:
+        """Reject names with path separators or traversal sequences."""
+        if not name or "/" in name or "\\" in name or ".." in name:
+            raise ValueError(f"Invalid key name (possible path traversal): {name!r}")
+
     def _path(self, name: str) -> Path:
+        self._validate_name(name)
         filename = f"{name}.key"
-        return self._base_path / filename
+        resolved = (self._base_path / filename).resolve()
+        if not str(resolved).startswith(str(self._base_path.resolve())):
+            raise ValueError(f"Key path escapes base directory: {name!r}")
+        return resolved
 
     def _json_path(self, name: str) -> Path:
+        self._validate_name(name)
         filename = f"{name}.json"
-        return self._base_path / filename
+        resolved = (self._base_path / filename).resolve()
+        if not str(resolved).startswith(str(self._base_path.resolve())):
+            raise ValueError(f"Key path escapes base directory: {name!r}")
+        return resolved
