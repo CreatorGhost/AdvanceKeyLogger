@@ -1,0 +1,35 @@
+# Test Simulator Dockerfile
+FROM python:3.11-slim-bookworm
+
+WORKDIR /app
+
+# Install testing tools
+RUN apt-get update && apt-get install -y \
+    build-essential \
+    curl \
+    linux-libc-dev \
+    netcat-openbsd \
+    scrot \
+    x11-utils \
+    xclip \
+    xdotool \
+    xvfb \
+    libxi6 \
+    libxtst6 \
+    libxkbcommon-x11-0 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy requirements
+COPY requirements.txt .
+COPY pyproject.toml .
+
+# Install Python dependencies including test tools
+RUN pip install --no-cache-dir -e ".[all,dev]" numpy
+
+# Copy test files
+COPY tests/ /app/tests/
+COPY . /app/
+
+ENV DISPLAY=:99
+
+CMD ["python", "-m", "pytest", "tests/", "-v"]

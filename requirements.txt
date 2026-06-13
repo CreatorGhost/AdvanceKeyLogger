@@ -28,6 +28,7 @@ requests>=2.31.0
 fastapi>=0.104.0
 uvicorn[standard]>=0.24.0
 jinja2>=3.1.0
+itsdangerous>=2.1.0
 python-multipart>=0.0.6
 psutil>=5.9.0
 
@@ -41,6 +42,8 @@ nuitka>=2.0.0
 
 # Development
 pytest>=7.4.0
+httpx>=0.24.0
+pytest-asyncio>=0.23.0
 pytest-cov>=4.1.0
 ruff>=0.1.0
 mypy>=1.5.0
