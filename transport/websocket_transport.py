@@ -9,25 +9,25 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import gzip
 import json
 import logging
 import ssl
 import threading
 import time
-from typing import Any, Dict, Optional
+from collections.abc import Callable
+from typing import Any
 
 import websockets
+
 from transport import register_transport
 from transport.base import BaseTransport
 
 logger = logging.getLogger(__name__)
 
-
-from typing import Callable
-
 # Type alias for message handlers
-MessageHandler = Callable[[Dict[str, Any]], None]
+MessageHandler = Callable[[dict[str, Any]], None]
 
 
 @register_transport("websocket")
@@ -42,21 +42,21 @@ class WebSocketTransport(BaseTransport):
         # Use None for websockets compression param; manual gzip is used in send/receive
         self._compression = None
         self._ssl_context = None
-        self._websocket: Optional[Any] = None
+        self._websocket: Any | None = None
         self._connected = False
         self._last_heartbeat = 0.0
 
         # Event loop for async operations
-        self._loop: Optional[asyncio.AbstractEventLoop] = None
-        self._thread: Optional[threading.Thread] = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._thread: threading.Thread | None = None
 
         # Message handlers for received messages
-        self._message_handlers: Dict[str, MessageHandler] = {}
-        self._default_handler: Optional[MessageHandler] = None
+        self._message_handlers: dict[str, MessageHandler] = {}
+        self._default_handler: MessageHandler | None = None
 
         # Message queue for receive() method (created lazily when event loop exists)
-        self._receive_queue: Optional[asyncio.Queue[bytes]] = None
-        self._receive_task: Optional[asyncio.Task] = None
+        self._receive_queue: asyncio.Queue[bytes] | None = None
+        self._receive_task: asyncio.Task | None = None
 
         # SSL configuration
         if config.get("ssl", False):
@@ -78,7 +78,7 @@ class WebSocketTransport(BaseTransport):
         """Set a default handler for unhandled message types."""
         self._default_handler = handler
 
-    def receive(self, timeout: float = 5.0) -> Optional[bytes]:
+    def receive(self, timeout: float = 5.0) -> bytes | None:
         """Receive a message from the queue (blocking, for sync callers)."""
         if not self._loop or not self._receive_queue:
             return None
@@ -181,10 +181,8 @@ class WebSocketTransport(BaseTransport):
         loop = self._loop
         thread = self._thread
         if loop:
-            try:
+            with contextlib.suppress(RuntimeError):
                 loop.call_soon_threadsafe(loop.stop)
-            except RuntimeError:
-                pass  # loop already closed
         if thread:
             thread.join(timeout=5.0)
         self._loop = None
@@ -199,14 +197,13 @@ class WebSocketTransport(BaseTransport):
             # Cancel the _receive_task so _receive_loop stops reliably
             if self._loop and self._receive_task is not None:
                 try:
+
                     async def _cancel_receive() -> None:
                         task = self._receive_task
                         if task is not None:
                             task.cancel()
-                            try:
+                            with contextlib.suppress(asyncio.CancelledError, Exception):
                                 await task
-                            except (asyncio.CancelledError, Exception):
-                                pass
 
                     future = asyncio.run_coroutine_threadsafe(_cancel_receive(), self._loop)
                     future.result(timeout=5.0)
@@ -326,9 +323,7 @@ class WebSocketTransport(BaseTransport):
                 try:
                     uncompressed_data = json.loads(raw_message)
                     raw_bytes = (
-                        raw_message
-                        if isinstance(raw_message, bytes)
-                        else raw_message.encode()
+                        raw_message if isinstance(raw_message, bytes) else raw_message.encode()
                     )
                     await self._dispatch_message(uncompressed_data, raw_bytes)
                 except Exception as e:

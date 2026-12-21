@@ -1,11 +1,13 @@
 """
 Safe expression evaluator for rule conditions.
 """
+
 from __future__ import annotations
 
 import ast
 import re
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 
 class SafeEvaluator:
@@ -46,9 +48,9 @@ class SafeEvaluator:
             left = self._eval(node.left, context)
             for op, comparator in zip(node.ops, node.comparators, strict=True):
                 right = self._eval(comparator, context)
-                if isinstance(op, ast.Eq) and not (left == right):
+                if isinstance(op, ast.Eq) and left != right:
                     return False
-                if isinstance(op, ast.NotEq) and not (left != right):
+                if isinstance(op, ast.NotEq) and left == right:
                     return False
                 if isinstance(op, ast.Lt) and not (left < right):
                     return False
@@ -58,7 +60,7 @@ class SafeEvaluator:
                     return False
                 if isinstance(op, ast.GtE) and not (left >= right):
                     return False
-                if isinstance(op, ast.In) and not (left in right):
+                if isinstance(op, ast.In) and left not in right:
                     return False
                 if isinstance(op, ast.NotIn) and not (left not in right):
                     return False
@@ -126,8 +128,6 @@ def _normalize_condition(expression: str) -> str:
     operators = ["matches", "contains", "startswith", "endswith"]
     result = expression
     for op in operators:
-        pattern = re.compile(
-            rf"([A-Za-z0-9_\\.]+)\s+{op}\s+([\"'].*?[\"'])"
-        )
+        pattern = re.compile(rf"([A-Za-z0-9_\\.]+)\s+{op}\s+([\"'].*?[\"'])")
         result = pattern.sub(rf"{op}(\1, \2)", result)
     return result

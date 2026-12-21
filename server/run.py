@@ -1,4 +1,5 @@
 """Run the E2E collector server."""
+
 from __future__ import annotations
 
 import argparse
@@ -18,7 +19,10 @@ def _load_config(path: str | None) -> dict[str, Any]:
         raise FileNotFoundError(f"Config not found: {config_path}")
     with config_path.open("r", encoding="utf-8") as handle:
         data = yaml.safe_load(handle) or {}
-    return data.get("e2e_server", {})
+    if not isinstance(data, dict):
+        return {}
+    server_cfg = data.get("e2e_server", {})
+    return server_cfg if isinstance(server_cfg, dict) else {}
 
 
 def parse_args() -> argparse.Namespace:

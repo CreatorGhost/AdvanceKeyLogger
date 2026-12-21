@@ -32,6 +32,7 @@ logger = logging.getLogger(__name__)
 # Strategy interface
 # ---------------------------------------------------------------------------
 
+
 class ConflictStrategy(ABC):
     """Base class for conflict resolution strategies."""
 
@@ -55,6 +56,7 @@ class ConflictStrategy(ABC):
 # ---------------------------------------------------------------------------
 # Built-in strategies
 # ---------------------------------------------------------------------------
+
 
 class LastWriterWins(ConflictStrategy):
     """Compare ``timestamp`` fields; newest wins."""
@@ -106,9 +108,7 @@ class MergeFields(ConflictStrategy):
         merged.update(remote)
         # Preserve the newer timestamp
         if "timestamp" in local and "timestamp" in remote:
-            merged["timestamp"] = max(
-                float(local["timestamp"]), float(remote["timestamp"])
-            )
+            merged["timestamp"] = max(float(local["timestamp"]), float(remote["timestamp"]))
         return merged
 
 
@@ -125,8 +125,7 @@ def get_strategy(name: str) -> ConflictStrategy:
     """Look up a strategy by name."""
     if name not in _STRATEGIES:
         raise ValueError(
-            f"Unknown conflict strategy '{name}'. "
-            f"Available: {', '.join(sorted(_STRATEGIES))}"
+            f"Unknown conflict strategy '{name}'. Available: {', '.join(sorted(_STRATEGIES))}"
         )
     return _STRATEGIES[name]
 
@@ -139,6 +138,7 @@ def register_strategy(strategy: ConflictStrategy) -> None:
 # ---------------------------------------------------------------------------
 # Conflict Resolver
 # ---------------------------------------------------------------------------
+
 
 class ConflictResolver:
     """Resolve conflicts and journal outcomes.
@@ -232,14 +232,14 @@ class ConflictResolver:
         if not auto:
             logger.info(
                 "Conflict queued for manual review: %s/%s (strategy=%s)",
-                record_type, record_id, sname,
+                record_type,
+                record_id,
+                sname,
             )
             # For un-auto-resolved conflicts, return local (preserve current state)
             return local
 
-        logger.debug(
-            "Conflict auto-resolved: %s/%s (strategy=%s)", record_type, record_id, sname
-        )
+        logger.debug("Conflict auto-resolved: %s/%s (strategy=%s)", record_type, record_id, sname)
         return result
 
     def resolve_manual(self, conflict_id: int, chosen_data: dict[str, Any]) -> None:
@@ -261,7 +261,8 @@ class ConflictResolver:
             ).fetchone()
         if not row:
             return None
-        return json.loads(row["local_data"])
+        data = json.loads(row["local_data"])
+        return data if isinstance(data, dict) else None
 
     # ------------------------------------------------------------------
     # Queries
@@ -336,6 +337,7 @@ class ConflictResolver:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _content_equal(a: dict[str, Any], b: dict[str, Any]) -> bool:
     """Check if two records are semantically identical (ignoring metadata)."""

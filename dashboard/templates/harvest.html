@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+
+{% block title %}Harvest{% endblock %}
+{% block page_title %}Harvest{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <div>
+        <div class="eyebrow">Credential Intelligence</div>
+        <h1>Harvested Items</h1>
+        <p>Credentials, keys, tokens, and browser intelligence collected from agents.</p>
+    </div>
+    <div class="page-head-actions">
+        <button class="btn" id="exportJsonBtn">Export JSON</button>
+        <button class="btn" id="exportCsvBtn">Export CSV</button>
+        <a href="/captures" class="btn">Captures</a>
+    </div>
+</div>
+
+<!-- Summary tiles -->
+<div class="kpi-grid">
+    <div class="kpi-card">
+        <div class="kpi-top"><span>Total Items</span><span class="kpi-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 8V21H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></svg>
+        </span></div>
+        <div class="kpi-value" id="harvestTotal">--</div>
+        <div class="kpi-foot"><span class="kpi-delta">All agents</span></div>
+    </div>
+    <div class="kpi-card">
+        <div class="kpi-top"><span>Browser Credentials</span><span class="kpi-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        </span></div>
+        <div class="kpi-value" id="harvestBrowser">--</div>
+        <div class="kpi-foot"><span class="kpi-delta">Saved logins</span></div>
+    </div>
+    <div class="kpi-card">
+        <div class="kpi-top"><span>Keys &amp; Tokens</span><span class="kpi-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+        </span></div>
+        <div class="kpi-value" id="harvestKeys">--</div>
+        <div class="kpi-foot"><span class="kpi-delta">SSH / cloud / env</span></div>
+    </div>
+    <div class="kpi-card">
+        <div class="kpi-top"><span>Browser Data</span><span class="kpi-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/></svg>
+        </span></div>
+        <div class="kpi-value" id="harvestBrowserData">--</div>
+        <div class="kpi-foot"><span class="kpi-delta">History / cookies</span></div>
+    </div>
+</div>
+
+<!-- Trigger -->
+<div class="card card-elevated">
+    <div class="card-header">
+        <h2 class="card-title">Trigger Harvest</h2>
+        <span class="form-hint" style="margin:0">Send a harvest command to a connected agent</span>
+    </div>
+    <div class="filter-bar">
+        <div class="filter-group">
+            <label class="filter-label">Agent</label>
+            <select id="triggerAgentSelect" class="form-select" style="min-width:220px">
+                <option value="">Select agent...</option>
+            </select>
+        </div>
+        <div class="filter-group">
+            <label class="filter-label">Sources</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <label class="check-row"><input type="checkbox" id="trig_browser_creds" checked> browser_creds</label>
+                <label class="check-row"><input type="checkbox" id="trig_keys" checked> keys</label>
+                <label class="check-row"><input type="checkbox" id="trig_browser_data"> browser_data</label>
+            </div>
+        </div>
+        <button class="btn btn-primary" id="triggerHarvestBtn">Trigger Harvest</button>
+    </div>
+</div>
+
+<!-- Filters -->
+<div class="card">
+    <div class="filter-bar">
+        <div class="filter-group">
+            <label class="filter-label">Agent</label>
+            <select id="harvestAgentFilter" class="form-select">
+                <option value="">All Agents</option>
+            </select>
+        </div>
+        <div class="filter-group">
+            <label class="filter-label">Type</label>
+            <select id="harvestTypeFilter" class="form-select">
+                <option value="">All Types</option>
+                <option value="browser_credential">Browser Credential</option>
+                <option value="key_or_token">Key or Token</option>
+                <option value="browser_data">Browser Data</option>
+            </select>
+        </div>
+        <div class="filter-group" style="flex:1;min-width:200px">
+            <label class="filter-label">Search</label>
+            <input type="text" class="form-input" id="harvestSearch" placeholder="Search values, URLs, identifiers...">
+        </div>
+        <div class="filter-group">
+            <label class="filter-label">Limit</label>
+            <select id="harvestLimit" class="form-select">
+                <option value="50">50</option>
+                <option value="100" selected>100</option>
+                <option value="200">200</option>
+            </select>
+        </div>
+        <button class="btn btn-primary" id="refreshHarvestBtn">Refresh</button>
+    </div>
+    <label class="switch" style="margin-top:12px"><input type="checkbox" id="harvestRedact"> Redact secrets (mask content/password/value)</label>
+</div>
+
+<!-- Items -->
+<div class="card">
+    <div class="card-header">
+        <h2 class="card-title">Collected Items</h2>
+        <span class="badge" id="harvestCountBadge">--</span>
+    </div>
+    <div id="harvestItemsList">
+        <div class="empty-state-sm">Loading harvest items...</div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/harvest.js"></script>
+{% endblock %}

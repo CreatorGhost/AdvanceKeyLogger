@@ -45,6 +45,7 @@ logger = logging.getLogger(__name__)
 # Engine state machine
 # ---------------------------------------------------------------------------
 
+
 class SyncEngineState(str, Enum):
     IDLE = "IDLE"
     SYNCING = "SYNCING"
@@ -55,6 +56,7 @@ class SyncEngineState(str, Enum):
 # ---------------------------------------------------------------------------
 # Health metrics
 # ---------------------------------------------------------------------------
+
 
 @dataclass
 class SyncHealth:
@@ -93,6 +95,7 @@ class SyncHealth:
 # ---------------------------------------------------------------------------
 # Sync Engine
 # ---------------------------------------------------------------------------
+
 
 class SyncEngine:
     """Orchestrate offline-first sync with adaptive batching and resilience.
@@ -184,9 +187,11 @@ class SyncEngine:
     def start(self) -> None:
         """Start the sync engine (connectivity monitor, crash recovery)."""
         # Set probe target from transport URL
-        url = self._config.get("transport", {}).get(
-            self._config.get("transport", {}).get("method", "http"), {}
-        ).get("url", "")
+        url = (
+            self._config.get("transport", {})
+            .get(self._config.get("transport", {}).get("method", "http"), {})
+            .get("url", "")
+        )
         if url:
             self._connectivity.set_probe_from_url(url)
 
@@ -199,7 +204,8 @@ class SyncEngine:
             for cp in recovered:
                 logger.info(
                     "Recovering batch %s: %d records to re-queue",
-                    cp["batch_id"], len(cp["record_ids"]),
+                    cp["batch_id"],
+                    len(cp["record_ids"]),
                 )
                 self._ledger.reset_to_pending(cp["record_ids"])
 
@@ -299,14 +305,17 @@ class SyncEngine:
         # 2. Build the batch items (compatible with existing _build_report_bundle)
         batch_items = []
         for r in records:
-            batch_items.append({
-                "type": r.get("type", "unknown"),
-                "data": r.get("data", ""),
-                "file_path": r.get("file_path", ""),
-                "file_size": r.get("file_size", 0),
-                "timestamp": r.get("capture_ts", time.time()),
-                "id": r.get("capture_id"),
-            })
+            batch_items.append(
+                {
+                    "type": r.get("type", "unknown"),
+                    "data": r.get("data", ""),
+                    "file_path": r.get("file_path", ""),
+                    "file_size": r.get("file_size", 0),
+                    "timestamp": r.get("capture_ts", time.time()),
+                    "id": r.get("capture_id"),
+                    "agent_id": r.get("agent_id", ""),
+                }
+            )
 
         # 3. Create checkpoint
         total_bytes = sum(len(str(item.get("data", ""))) for item in batch_items)
@@ -334,7 +343,10 @@ class SyncEngine:
             if self._apply_encryption:
                 data_dir = self._config.get("data_dir", "./data")
                 payload, metadata = self._apply_encryption(
-                    payload, metadata, self._config, data_dir,
+                    payload,
+                    metadata,
+                    self._config,
+                    data_dir,
                     e2e_protocol=self._e2e_protocol,
                 )
         else:
@@ -378,7 +390,10 @@ class SyncEngine:
 
             logger.info(
                 "Batch %s synced: %d records, %d bytes in %.0fms",
-                batch_id, synced, len(payload), elapsed_ms,
+                batch_id,
+                synced,
+                len(payload),
+                elapsed_ms,
             )
 
             # Clean up associated files
@@ -483,7 +498,7 @@ class SyncEngine:
 
         # Exponential backoff
         delay = min(
-            self._backoff_base ** self._consecutive_failures,
+            self._backoff_base**self._consecutive_failures,
             self._backoff_max,
         )
         self._backoff_until = time.time() + delay
@@ -496,7 +511,8 @@ class SyncEngine:
             self._state = SyncEngineState.ERROR
             logger.warning(
                 "SyncEngine entering ERROR state after %d failures (backoff %.0fs)",
-                self._consecutive_failures, delay,
+                self._consecutive_failures,
+                delay,
             )
         else:
             self._state = SyncEngineState.PAUSED
@@ -531,9 +547,8 @@ class SyncEngine:
         # Queue depth from ledger
         try:
             stats = self._ledger.get_stats()
-            h.queue_depth = (
-                stats.get(SyncState.PENDING.value, 0)
-                + stats.get(SyncState.FAILED.value, 0)
+            h.queue_depth = stats.get(SyncState.PENDING.value, 0) + stats.get(
+                SyncState.FAILED.value, 0
             )
             h.oldest_unsynced_age = stats.get("oldest_unsynced_age", 0.0)
         except Exception:
@@ -559,6 +574,7 @@ class SyncEngine:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _cleanup_files(file_paths: list[str]) -> None:
     """Remove temporary files after successful sync."""

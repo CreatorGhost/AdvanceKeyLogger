@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+
+{% block title %}Deploy{% endblock %}
+{% block page_title %}Deploy{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <div>
+        <div class="eyebrow">One-Click Mission</div>
+        <h1>Deploy a Mission</h1>
+        <p>Pick a mission preset, name it, choose the target OS, and let the server start the listener, generate keys, build the payload, and bundle it.</p>
+    </div>
+    <div class="page-head-actions">
+        <a href="/payload" class="btn" id="advancedDeployLink">Advanced configuration</a>
+        <a href="/listener" class="btn">Server</a>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header">
+        <h2 class="card-title">1 · Mission</h2>
+        <span class="form-hint" style="margin:0">Built-in one-click presets</span>
+    </div>
+    <div class="preset-grid" id="presetGrid">
+        <div class="empty-state-sm">Loading mission presets...</div>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header">
+        <h2 class="card-title">2 · Target</h2>
+        <span class="form-hint" id="deployListenerHint" style="margin:0"></span>
+    </div>
+    <div class="form-grid">
+        <div class="form-field">
+            <label class="form-label" for="deployName">Name</label>
+            <input type="text" class="form-input" id="deployName" placeholder="mission name" autocomplete="off">
+        </div>
+        <div class="form-field">
+            <label class="form-label">Target OS</label>
+            <div class="segmented" id="deployTargetOs">
+                <button type="button" class="segmented-btn active" data-os="linux">Linux</button>
+                <button type="button" class="segmented-btn" data-os="darwin">macOS</button>
+                <button type="button" class="segmented-btn" data-os="windows">Windows</button>
+            </div>
+        </div>
+        <div class="form-field">
+            <label class="form-label" for="deployCampaign">Campaign (optional)</label>
+            <input type="text" class="form-input" id="deployCampaign" placeholder="e.g. alpha">
+        </div>
+    </div>
+    <div class="page-head-actions" style="margin-top:16px">
+        <button class="btn btn-primary" id="deployBtn">Deploy</button>
+        <span class="form-hint" id="deployStatus" style="margin:0"></span>
+    </div>
+</div>
+
+<div class="card" id="deployResultCard" style="display:none">
+    <div class="card-header">
+        <h2 class="card-title">Deployment Ready</h2>
+        <span class="badge badge-green" id="deployResultBadge">Ready</span>
+    </div>
+    <div id="deployResult"></div>
+</div>
+
+<details class="form-section" id="advancedDeployPanel">
+    <summary>Advanced configuration</summary>
+    <div class="form-section-body">
+        <p class="form-hint">Power users can open the full 10-section payload builder, prefilled with the selected mission preset.</p>
+        <div class="page-head-actions" style="margin-top:12px">
+            <a class="btn btn-primary" id="openAdvancedBtn" href="/payload">Open Advanced Builder</a>
+            <a class="btn" href="/carrier">Carrier Studio</a>
+        </div>
+    </div>
+</details>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/deploy.js"></script>
+{% endblock %}

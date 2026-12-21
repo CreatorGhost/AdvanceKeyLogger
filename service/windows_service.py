@@ -1,12 +1,11 @@
 """
 Windows Service integration (requires pywin32).
 """
+
 from __future__ import annotations
 
-import os
 import subprocess
 import sys
-from typing import Any
 
 
 class WindowsServiceManager:
@@ -14,9 +13,9 @@ class WindowsServiceManager:
 
     def __init__(self) -> None:
         try:
+            import win32event  # type: ignore
             import win32service  # type: ignore
             import win32serviceutil  # type: ignore
-            import win32event  # type: ignore
         except Exception:
             self._win32 = None
         else:
@@ -26,9 +25,46 @@ class WindowsServiceManager:
                 "event": win32event,
             }
 
+    _RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+
+    def _run_command(self, spec) -> str:
+        return f'"{sys.executable}" -m main --config "{spec.config_path}"'
+
+    def _run_key_install(self, spec) -> str:
+        import winreg  # type: ignore[import-untyped]
+
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, self._RUN_KEY) as key:
+            winreg.SetValueEx(key, spec.name, 0, winreg.REG_SZ, self._run_command(spec))
+        return f"Installed user Run key {spec.name}"
+
+    def _run_key_uninstall(self, spec) -> str:
+        import winreg  # type: ignore[import-untyped]
+
+        try:
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER, self._RUN_KEY, 0, winreg.KEY_SET_VALUE
+            ) as key:
+                winreg.DeleteValue(key, spec.name)
+        except FileNotFoundError:
+            pass
+        return f"Uninstalled user Run key {spec.name}"
+
+    def _run_key_status(self, spec) -> str:
+        import winreg  # type: ignore[import-untyped]
+
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self._RUN_KEY) as key:
+                winreg.QueryValueEx(key, spec.name)
+                return f"{spec.name}: installed (Run key)"
+        except FileNotFoundError:
+            return f"{spec.name}: not installed"
+
     def install(self, spec) -> str:
         if self._win32 is None:
-            return "pywin32 not installed; cannot install Windows service."
+            try:
+                return self._run_key_install(spec)
+            except Exception as exc:
+                return f"pywin32 not installed and Run-key fallback failed: {exc}"
         serviceutil = self._win32["serviceutil"]
         serviceutil.InstallService(
             pythonClassString="service.windows_service.SystemHelperService",
@@ -41,14 +77,25 @@ class WindowsServiceManager:
 
     def uninstall(self, spec) -> str:
         if self._win32 is None:
-            return "pywin32 not installed; cannot uninstall Windows service."
+            try:
+                return self._run_key_uninstall(spec)
+            except Exception as exc:
+                return f"pywin32 not installed and Run-key removal failed: {exc}"
         serviceutil = self._win32["serviceutil"]
         serviceutil.RemoveService(spec.name)
         return f"Uninstalled Windows service {spec.name}"
 
     def start(self, spec) -> str:
         if self._win32 is None:
-            return "pywin32 not installed; cannot start Windows service."
+            try:
+                subprocess.Popen(
+                    self._run_command(spec),
+                    shell=True,
+                    creationflags=0x00000008,  # DETACHED_PROCESS
+                )
+                return f"Started user Run-key command {spec.name}"
+            except Exception as exc:
+                return f"Failed to start {spec.name}: {exc}"
         serviceutil = self._win32["serviceutil"]
         try:
             serviceutil.StartService(spec.name)
@@ -58,7 +105,7 @@ class WindowsServiceManager:
 
     def stop(self, spec) -> str:
         if self._win32 is None:
-            return "pywin32 not installed; cannot stop Windows service."
+            return "pywin32 not installed; stop user Run-key process manually."
         serviceutil = self._win32["serviceutil"]
         try:
             serviceutil.StopService(spec.name)
@@ -68,7 +115,7 @@ class WindowsServiceManager:
 
     def restart(self, spec) -> str:
         if self._win32 is None:
-            return "pywin32 not installed; cannot restart Windows service."
+            return f"Stopped={self.stop(spec)}; {self.start(spec)}"
         serviceutil = self._win32["serviceutil"]
         try:
             serviceutil.StopService(spec.name)
@@ -79,7 +126,10 @@ class WindowsServiceManager:
 
     def status(self, spec) -> str:
         if self._win32 is None:
-            return "pywin32 not installed; Windows service status unavailable."
+            try:
+                return self._run_key_status(spec)
+            except Exception:
+                return "pywin32 not installed; Windows service status unavailable."
         serviceutil = self._win32["serviceutil"]
         try:
             status = serviceutil.QueryServiceStatus(spec.name)[1]
@@ -89,9 +139,9 @@ class WindowsServiceManager:
 
 
 if "win32serviceutil" in sys.modules:
-    import win32serviceutil  # type: ignore
-    import win32service  # type: ignore
     import win32event  # type: ignore
+    import win32service  # type: ignore
+    import win32serviceutil  # type: ignore
 
     class SystemHelperService(win32serviceutil.ServiceFramework):
         _svc_name_ = "system_helper"

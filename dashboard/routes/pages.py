@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Union
-
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from starlette.responses import Response
@@ -164,6 +162,121 @@ async def session_replay_page(request: Request, session_id: str) -> Response:
             "user": get_current_user(request),
             "page": "sessions",
             "session_id": session_id,
+        },
+    )
+
+
+@pages_router.get("/deploy", response_class=HTMLResponse)
+async def deploy_page(request: Request) -> Response:
+    """Render one-click mission deploy page."""
+    redirect = require_auth(request)
+    if redirect:
+        return redirect
+    templates = getattr(request.app.state, "templates", None)
+    if templates is None:
+        raise HTTPException(status_code=503, detail="Dashboard templates not initialized")
+    return templates.TemplateResponse(
+        request,
+        "deploy.html",
+        {
+            "user": get_current_user(request),
+            "page": "deploy",
+        },
+    )
+
+
+@pages_router.get("/listener", response_class=HTMLResponse)
+async def listener_page(request: Request) -> Response:
+    """Render listener control page."""
+    redirect = require_auth(request)
+    if redirect:
+        return redirect
+    templates = getattr(request.app.state, "templates", None)
+    if templates is None:
+        raise HTTPException(status_code=503, detail="Dashboard templates not initialized")
+    return templates.TemplateResponse(
+        request,
+        "listener.html",
+        {
+            "user": get_current_user(request),
+            "page": "listener",
+        },
+    )
+
+
+@pages_router.get("/payload", response_class=HTMLResponse)
+async def payload_page(request: Request) -> Response:
+    """Render payload builder page."""
+    redirect = require_auth(request)
+    if redirect:
+        return redirect
+    templates = getattr(request.app.state, "templates", None)
+    if templates is None:
+        raise HTTPException(status_code=503, detail="Dashboard templates not initialized")
+    return templates.TemplateResponse(
+        request,
+        "payload_builder.html",
+        {
+            "user": get_current_user(request),
+            "page": "payload",
+        },
+    )
+
+
+@pages_router.get("/carrier", response_class=HTMLResponse)
+async def carrier_page(request: Request) -> Response:
+    """Render Carrier Studio (steganographic payload delivery)."""
+    redirect = require_auth(request)
+    if redirect:
+        return redirect
+    templates = getattr(request.app.state, "templates", None)
+    if templates is None:
+        raise HTTPException(status_code=503, detail="Dashboard templates not initialized")
+    return templates.TemplateResponse(
+        request,
+        "carrier.html",
+        {
+            "user": get_current_user(request),
+            "page": "carrier",
+        },
+    )
+
+
+@pages_router.get("/harvest", response_class=HTMLResponse)
+async def harvest_page(request: Request) -> Response:
+    """Render credential harvest page."""
+    redirect = require_auth(request)
+    if redirect:
+        return redirect
+    templates = getattr(request.app.state, "templates", None)
+    if templates is None:
+        raise HTTPException(status_code=503, detail="Dashboard templates not initialized")
+    return templates.TemplateResponse(
+        request,
+        "harvest.html",
+        {
+            "user": get_current_user(request),
+            "page": "harvest",
+        },
+    )
+
+
+@pages_router.get("/agents/{agent_id}", response_class=HTMLResponse)
+async def agent_timeline_page(request: Request, agent_id: str) -> Response:
+    """Render unified per-agent timeline page."""
+    redirect = require_auth(request)
+    if redirect:
+        return redirect
+    templates = getattr(request.app.state, "templates", None)
+    if templates is None:
+        raise HTTPException(status_code=503, detail="Dashboard templates not initialized")
+    return templates.TemplateResponse(
+        request,
+        "agent_timeline.html",
+        {
+            "user": get_current_user(request),
+            "page": "agents",
+            "agent_id": agent_id,
         },
     )
 

@@ -1,6 +1,7 @@
 """
 Simple filesystem key store for E2E keys.
 """
+
 from __future__ import annotations
 
 import base64
@@ -19,10 +20,8 @@ class KeyStore:
     def __init__(self, base_path: str) -> None:
         self._base_path = Path(base_path).expanduser()
         self._base_path.mkdir(parents=True, exist_ok=True)
-        try:
+        with contextlib.suppress(OSError):
             os.chmod(self._base_path, 0o700)
-        except OSError:
-            pass
 
     def load_bytes(self, name: str) -> bytes | None:
         path = self._path(name)
@@ -38,9 +37,7 @@ class KeyStore:
         encoded = base64.b64encode(data).decode("utf-8")
         # Atomic write: write to temp file, fsync, then rename
         dir_fd = None
-        fd, tmp_path = tempfile.mkstemp(
-            dir=str(self._base_path), prefix=f".{name}_", suffix=".tmp"
-        )
+        fd, tmp_path = tempfile.mkstemp(dir=str(self._base_path), prefix=f".{name}_", suffix=".tmp")
         try:
             os.fchmod(fd, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
@@ -69,7 +66,8 @@ class KeyStore:
         if not path.exists():
             return None
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else None
         except json.JSONDecodeError:
             return None
 
@@ -77,9 +75,7 @@ class KeyStore:
         path = self._json_path(name)
         # Atomic write: write to temp file, fsync, then rename
         dir_fd = None
-        fd, tmp_path = tempfile.mkstemp(
-            dir=str(self._base_path), prefix=f".{name}_", suffix=".tmp"
-        )
+        fd, tmp_path = tempfile.mkstemp(dir=str(self._base_path), prefix=f".{name}_", suffix=".tmp")
         try:
             os.fchmod(fd, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as handle:

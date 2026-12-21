@@ -167,17 +167,14 @@ class ProfileManager:
         current: Profile | None = profile
         while current is not None:
             if current.name in seen:
-                raise ValueError(
-                    f"Circular profile inheritance detected: {current.name}"
-                )
+                raise ValueError(f"Circular profile inheritance detected: {current.name}")
             seen.add(current.name)
             chain.append(current)
             if current.extends:
                 current = self._profiles.get(current.extends)
                 if current is None:
                     raise KeyError(
-                        f"Profile '{profile.name}' extends unknown profile "
-                        f"'{chain[-1].extends}'"
+                        f"Profile '{profile.name}' extends unknown profile '{chain[-1].extends}'"
                     )
             else:
                 current = None

@@ -1,98 +1,124 @@
 {% extends "base.html" %}
 
 {% block title %}Fleet{% endblock %}
-
 {% block page_title %}Fleet Management{% endblock %}
 
 {% block content %}
-<div class="card">
-    <div class="card-header" style="display: flex; justify-content: space-between; align-items: center;">
-        <h2>Registered Agents</h2>
-        <button class="btn btn-primary" onclick="refreshAgents()">Refresh</button>
+<div id="fleetIndexPage">
+    <div class="page-head">
+        <div>
+            <div class="eyebrow">Control Plane</div>
+            <h1>Fleet Management</h1>
+            <p>Manage connected agents, send commands, and run bulk actions across your fleet.</p>
+        </div>
+        <div class="page-head-actions">
+            <button class="btn btn-primary" id="refreshFleetBtn">Refresh Agents</button>
+        </div>
     </div>
-    <div class="card-body">
-        <div class="table-responsive">
-            <table class="table" id="agents-table">
+
+    <div class="kpi-grid">
+        <div class="kpi-card">
+            <div class="kpi-top"><span>Total Agents</span><span class="kpi-icon">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+            </span></div>
+            <div class="kpi-value" id="fleetTotal">--</div>
+            <div class="kpi-foot"><span class="kpi-delta">Registered</span></div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-top"><span>Online</span><span class="kpi-icon">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+            </span></div>
+            <div class="kpi-value" id="fleetOnline">--</div>
+            <div class="kpi-foot"><span class="kpi-delta">Connected now</span></div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-top"><span>Offline</span><span class="kpi-icon">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>
+            </span></div>
+            <div class="kpi-value" id="fleetOffline">--</div>
+            <div class="kpi-foot"><span class="kpi-delta warn">Needs attention</span></div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-top"><span>Campaigns</span><span class="kpi-icon">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l3 7h7l-5.5 4 2 7L12 16l-6.5 4 2-7L2 9h7z"/></svg>
+            </span></div>
+            <div class="kpi-value" id="fleetCampaigns">--</div>
+            <div class="kpi-foot"><span class="kpi-delta">Tag groups</span></div>
+        </div>
+    </div>
+
+    <!-- Bulk bar -->
+    <div class="bulk-bar" id="bulkBar" style="display:none">
+        <span style="font-size:12.5px"><strong id="bulkSelectedCount">0</strong> selected</span>
+        <select id="bulkAction" class="form-select" style="min-width:190px"></select>
+        <div id="bulkParamWrap" style="display:none;flex:1;min-width:260px">
+            <div id="bulkFields" class="param-form"></div>
+            <label class="raw-json-toggle"><input type="checkbox" id="bulkRawToggle"> Raw JSON</label>
+            <textarea id="bulkRawTextarea" class="form-textarea" rows="2" style="display:none" placeholder='{"key": "value"}'></textarea>
+        </div>
+        <select id="bulkPriority" class="form-select">
+            <option value="NORMAL">NORMAL</option>
+            <option value="HIGH">HIGH</option>
+            <option value="LOW">LOW</option>
+        </select>
+        <button class="btn btn-primary" id="bulkSendBtn">Send Bulk Command</button>
+    </div>
+
+    <div class="card" style="padding:12px 16px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+            <div>
+                <div class="form-label" style="margin:0">Quick actions</div>
+                <div class="form-hint" style="margin-top:2px">Runs on selected agents (select rows below first).</div>
+            </div>
+            <div class="page-head-actions fleet-quick-actions" style="margin:0">
+                <button class="btn btn-sm quick-action-btn" data-action="screenshot">Screenshot</button>
+                <button class="btn btn-sm quick-action-btn" data-action="shell">Shell</button>
+                <button class="btn btn-sm quick-action-btn" data-action="harvest">Harvest</button>
+                <button class="btn btn-sm btn-danger quick-action-btn" data-action="self_destruct">Self-destruct</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Filters -->
+    <div class="card">
+        <div class="filter-bar">
+            <div class="filter-group" style="flex:1;min-width:220px">
+                <label class="filter-label">Search</label>
+                <input type="text" class="form-input" id="fleetSearch" placeholder="Search hostname, agent ID, campaign, tag...">
+            </div>
+            <div class="filter-group">
+                <label class="filter-label">Campaign</label>
+                <select id="fleetCampaignFilter" class="form-select">
+                    <option value="">All Campaigns</option>
+                </select>
+            </div>
+        </div>
+    </div>
+
+    <!-- Agents table -->
+    <div class="card" style="padding:0">
+        <div class="table-wrapper">
+            <table class="data-table" id="agents-table">
                 <thead>
                     <tr>
-                        <th>Hostname</th>
+                        <th class="checkbox-cell"><input type="checkbox" id="selectAllAgents" title="Select all"></th>
+                        <th>Agent</th>
                         <th>Status</th>
                         <th>Platform</th>
-                        <th>IP Address</th>
+                        <th>Tags / Campaign</th>
                         <th>Last Seen</th>
-                        <th>Actions</th>
+                        <th style="text-align:right">Actions</th>
                     </tr>
                 </thead>
-                <tbody>
-                    <!-- Populated by JS -->
-                    <tr><td colspan="6">Loading agents...</td></tr>
+                <tbody id="fleetBody">
+                    <tr><td colspan="7" class="empty-state">Loading agents...</td></tr>
                 </tbody>
             </table>
         </div>
     </div>
 </div>
+{% endblock %}
 
-<script>
-function esc(str) {
-    if (!str) return '';
-    const div = document.createElement('div');
-    div.textContent = String(str);
-    return div.innerHTML;
-}
-
-async function refreshAgents() {
-    try {
-        const res = await fetch('/api/dashboard/fleet/agents');
-        if (res.status === 401) { window.location.href = '/login'; return; }
-        if (res.ok) {
-            const data = await res.json();
-            const tbody = document.querySelector('#agents-table tbody');
-            tbody.innerHTML = '';
-            
-            if (data.agents.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="6" class="text-center">No agents registered</td></tr>';
-                return;
-            }
-            
-            data.agents.forEach(agent => {
-                const tr = document.createElement('tr');
-                const lastSeen = new Date(agent.last_seen * 1000).toLocaleString();
-                const statusClass = agent.status.toLowerCase() === 'online' ? 'success' : 'secondary';
-                
-                tr.innerHTML = `
-                    <td>
-                        <div style="font-weight: bold;">${esc(agent.hostname)}</div>
-                        <div class="text-muted small">${esc(agent.agent_id.substring(0, 8))}...</div>
-                    </td>
-                    <td><span class="badge bg-${statusClass}">${esc(agent.status)}</span></td>
-                    <td>${esc(agent.platform)} <span class="text-muted small">${esc(agent.version)}</span></td>
-                    <td>${esc(agent.ip_address)}</td>
-                    <td>${lastSeen}</td>
-                    <td>
-                        <a href="/fleet/agents/${encodeURIComponent(agent.agent_id)}" class="btn btn-sm btn-outline-primary">Details</a>
-                    </td>
-                `;
-                tbody.appendChild(tr);
-            });
-        }
-    } catch (e) {
-        console.error("Failed to load agents", e);
-    }
-}
-
-document.addEventListener('DOMContentLoaded', () => {
-    refreshAgents();
-
-    // Initialize WebSocket for real-time agent status updates
-    if (window.LiveDashboard && typeof window.getLiveDashboard === 'function' && !window.getLiveDashboard()) {
-        const ld = new window.LiveDashboard();
-        ld.init();
-
-        // Listen for agent_status messages to refresh the table
-        if (ld.ws) {
-            ld.ws.on('agent_status', () => refreshAgents());
-        }
-    }
-});
-</script>
+{% block scripts %}
+<script src="/static/js/fleet-commands.js"></script>
 {% endblock %}

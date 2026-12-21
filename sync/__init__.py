@@ -25,11 +25,11 @@ Quick start::
 
 from __future__ import annotations
 
-from sync.ledger import SyncLedger, SyncState
-from sync.connectivity import ConnectivityMonitor, NetworkType, ConnectionStatus
 from sync.checkpoint import CheckpointManager, CheckpointState
 from sync.conflict_resolver import ConflictResolver, ConflictStrategy
+from sync.connectivity import ConnectionStatus, ConnectivityMonitor, NetworkType
 from sync.engine import SyncEngine, SyncEngineState, SyncHealth
+from sync.ledger import SyncLedger, SyncState
 
 __all__ = [
     "SyncLedger",

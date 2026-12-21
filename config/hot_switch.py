@@ -27,7 +27,8 @@ from __future__ import annotations
 import copy
 import fnmatch
 import logging
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -111,11 +112,7 @@ class HotSwitch:
     # ------------------------------------------------------------------
 
     def _apply(self, new_config: dict[str, Any], reason: str = "") -> bool:
-        old_config = (
-            self._settings.as_dict()
-            if hasattr(self._settings, "as_dict")
-            else {}
-        )
+        old_config = self._settings.as_dict() if hasattr(self._settings, "as_dict") else {}
 
         # Determine which top-level keys changed — skip no-op applies
         changed_keys = _diff_keys(old_config, new_config)
@@ -126,11 +123,12 @@ class HotSwitch:
         # Save snapshot for rollback only when there are real changes
         self._history.append(copy.deepcopy(old_config))
         if len(self._history) > self._max_history:
-            self._history = self._history[-self._max_history:]
+            self._history = self._history[-self._max_history :]
 
         logger.info(
             "Hot-switch applying %s — changed keys: %s",
-            reason, ", ".join(sorted(changed_keys)),
+            reason,
+            ", ".join(sorted(changed_keys)),
         )
 
         # Replace config in settings
@@ -154,7 +152,8 @@ class HotSwitch:
         if failed:
             logger.warning(
                 "Hot-switch rollback: %d listener(s) failed: %s",
-                len(failed), failed,
+                len(failed),
+                failed,
             )
             # Re-notify already-succeeded listeners with swapped args to revert
             for pattern, listener in succeeded:
@@ -163,7 +162,8 @@ class HotSwitch:
                 except Exception as exc:
                     logger.error(
                         "Listener '%s' raised during rollback re-notify: %s",
-                        pattern, exc,
+                        pattern,
+                        exc,
                     )
             self._replace_config(old_config)
             return False
@@ -202,11 +202,7 @@ class HotSwitch:
         if len(self._history) < 1:
             return []
         old = self._history[-1]
-        current = (
-            self._settings.as_dict()
-            if hasattr(self._settings, "as_dict")
-            else {}
-        )
+        current = self._settings.as_dict() if hasattr(self._settings, "as_dict") else {}
         return _diff_keys(old, current)
 
 
@@ -214,9 +210,8 @@ class HotSwitch:
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _diff_keys(
-    old: dict[str, Any], new: dict[str, Any], prefix: str = ""
-) -> list[str]:
+
+def _diff_keys(old: dict[str, Any], new: dict[str, Any], prefix: str = "") -> list[str]:
     """Return dot-separated key paths that differ between *old* and *new*."""
     keys: list[str] = []
     all_k = set(old.keys()) | set(new.keys())
@@ -231,9 +226,7 @@ def _diff_keys(
     return keys
 
 
-def _flatten(
-    d: dict[str, Any], prefix: str = ""
-) -> list[tuple[str, Any]]:
+def _flatten(d: dict[str, Any], prefix: str = "") -> list[tuple[str, Any]]:
     """Flatten a nested dict to dot-separated key-value pairs."""
     items: list[tuple[str, Any]] = []
     for k, v in d.items():

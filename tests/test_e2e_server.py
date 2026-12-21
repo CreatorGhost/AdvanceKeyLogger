@@ -1,4 +1,5 @@
 """Tests for E2E server helpers."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -32,7 +33,7 @@ def test_auto_generate_keys_when_missing(tmp_path: Path):
 
 def test_store_payload_extension(tmp_path: Path):
     config = {"storage_dir": str(tmp_path)}
-    payload = b"{\"ok\": true}"
+    payload = b'{"ok": true}'
     path = store_payload(payload, config)
     assert path.exists()
     assert path.suffix == ".json"
@@ -48,9 +49,7 @@ def test_server_decrypt_flow(tmp_path: Path):
     signing_private = ed25519.Ed25519PrivateKey.generate()
     signing_public = signing_private.public_key()
 
-    envelope = HybridEnvelope(server_public).encrypt(
-        b"payload", signing_private, signing_public
-    )
+    envelope = HybridEnvelope(server_public).encrypt(b"payload", signing_private, signing_public)
     data = envelope.to_bytes()
     parsed = Envelope.from_bytes(data)
     plaintext = HybridEnvelope.decrypt(parsed, server_private)
@@ -93,7 +92,7 @@ def test_ingest_endpoint_e2e(tmp_path: Path):
 
 
 def test_ingest_endpoint_rejects_empty(tmp_path: Path):
-    public_key_b64 = generate_server_keypair(str(tmp_path / "keys"))
+    generate_server_keypair(str(tmp_path / "keys"))
     config = {"key_store_path": str(tmp_path / "keys"), "storage_dir": str(tmp_path)}
     app = create_app(config)
     client = TestClient(app)
@@ -103,7 +102,7 @@ def test_ingest_endpoint_rejects_empty(tmp_path: Path):
 
 
 def test_ingest_endpoint_rejects_malformed(tmp_path: Path):
-    public_key_b64 = generate_server_keypair(str(tmp_path / "keys"))
+    generate_server_keypair(str(tmp_path / "keys"))
     config = {"key_store_path": str(tmp_path / "keys"), "storage_dir": str(tmp_path)}
     app = create_app(config)
     client = TestClient(app)
@@ -114,7 +113,7 @@ def test_ingest_endpoint_rejects_malformed(tmp_path: Path):
 
 
 def test_health_endpoint(tmp_path: Path):
-    public_key_b64 = generate_server_keypair(str(tmp_path / "keys"))
+    generate_server_keypair(str(tmp_path / "keys"))
     config = {"key_store_path": str(tmp_path / "keys"), "storage_dir": str(tmp_path)}
     app = create_app(config)
     client = TestClient(app)

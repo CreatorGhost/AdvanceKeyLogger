@@ -8,23 +8,30 @@ mapping.
 
 Falls back gracefully when pyobjc is not installed (see QUARTZ_AVAILABLE).
 """
+
 from __future__ import annotations
 
 import ctypes
 import logging
 import threading
-from typing import Callable
+from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
 
 QUARTZ_AVAILABLE = False
 try:
     from Quartz import (
+        CFMachPortCreateRunLoopSource,
+        CFRunLoopAddSource,
+        CFRunLoopGetCurrent,
+        CFRunLoopRun,
+        CFRunLoopStop,
         CGEventGetIntegerValueField,
         CGEventKeyboardGetUnicodeString,
         CGEventMaskBit,
         CGEventTapCreate,
         CGEventTapEnable,
+        kCFRunLoopCommonModes,
         kCGEventFlagsChanged,
         kCGEventKeyDown,
         kCGEventKeyUp,
@@ -32,14 +39,6 @@ try:
         kCGHeadInsertEventTap,
         kCGKeyboardEventKeycode,
         kCGSessionEventTap,
-    )
-    from Quartz import (
-        CFMachPortCreateRunLoopSource,
-        CFRunLoopAddSource,
-        CFRunLoopGetCurrent,
-        CFRunLoopRun,
-        CFRunLoopStop,
-        kCFRunLoopCommonModes,
     )
 
     QUARTZ_AVAILABLE = True
@@ -222,9 +221,7 @@ class CGEventTapBackend:
         actual_len = ctypes.c_uint32(0)
         buf = (ctypes.c_uint16 * max_len)()
 
-        CGEventKeyboardGetUnicodeString(
-            event, max_len, ctypes.byref(actual_len), buf
-        )
+        CGEventKeyboardGetUnicodeString(event, max_len, ctypes.byref(actual_len), buf)
 
         length = actual_len.value
         if length == 0:

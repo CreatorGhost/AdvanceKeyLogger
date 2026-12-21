@@ -1,12 +1,14 @@
 """
 Pipeline executor for capture events.
 """
+
 from __future__ import annotations
 
 import logging
-from typing import Any, Iterable
+from collections.abc import Iterable
+from typing import Any
 
-from pipeline.base_middleware import BaseMiddleware, MiddlewareError, CaptureEvent
+from pipeline.base_middleware import BaseMiddleware, CaptureEvent, MiddlewareError
 from pipeline.context import PipelineContext
 from pipeline.registry import get_middleware_class
 
@@ -49,10 +51,13 @@ class Pipeline:
         logger.info("Pipeline middleware: %s", [m.name for m in self._middlewares])
 
     def process_event(self, event: CaptureEvent) -> CaptureEvent | None:
-        current = event
+        current: CaptureEvent | None = event
         for middleware in self._middlewares:
+            if current is None:
+                self._context.inc("dropped")
+                return None
             try:
-                current = middleware.process(current, self._context)
+                next_event = middleware.process(current, self._context)
             except MiddlewareError as exc:
                 logger.error("Middleware error in %s: %s", middleware.name, exc)
                 self._context.inc("dropped")
@@ -62,9 +67,10 @@ class Pipeline:
                 self._context.inc("dropped")
                 return None
 
-            if current is None:
+            if next_event is None:
                 self._context.inc("dropped")
                 return None
+            current = next_event
 
         self._context.inc("processed")
         return current

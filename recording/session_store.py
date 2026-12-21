@@ -13,6 +13,7 @@ so the replay player can seek by relative position.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import sqlite3
@@ -147,7 +148,10 @@ class SessionStore:
             self._conn.commit()
         logger.info(
             "Session stopped: %s (%.1fs, %d frames, %d events)",
-            session_id, duration, frame_count, event_count,
+            session_id,
+            duration,
+            frame_count,
+            event_count,
         )
 
     def delete_session(self, session_id: str) -> None:
@@ -159,10 +163,8 @@ class SessionStore:
                 (session_id,),
             ).fetchall()
             for row in rows:
-                try:
+                with contextlib.suppress(Exception):
                     Path(row["file_path"]).unlink(missing_ok=True)
-                except Exception:
-                    pass
             self._conn.execute("DELETE FROM session_events WHERE session_id = ?", (session_id,))
             self._conn.execute("DELETE FROM session_frames WHERE session_id = ?", (session_id,))
             self._conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
@@ -247,9 +249,7 @@ class SessionStore:
                 self._conn.rollback()
                 raise
 
-    def get_events(
-        self, session_id: str, event_type: str | None = None
-    ) -> list[dict[str, Any]]:
+    def get_events(self, session_id: str, event_type: str | None = None) -> list[dict[str, Any]]:
         """Return events for a session, optionally filtered by type."""
         params: list[Any] = [session_id]
         sql = "SELECT * FROM session_events WHERE session_id = ?"
@@ -265,9 +265,7 @@ class SessionStore:
     # Session queries
     # ------------------------------------------------------------------
 
-    def list_sessions(
-        self, limit: int = 50, status: str | None = None
-    ) -> list[dict[str, Any]]:
+    def list_sessions(self, limit: int = 50, status: str | None = None) -> list[dict[str, Any]]:
         """Return recent sessions, newest first."""
         params: list[Any] = []
         sql = "SELECT * FROM sessions"

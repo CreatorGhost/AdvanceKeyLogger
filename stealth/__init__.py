@@ -25,6 +25,7 @@ Quick start::
     sm = StealthManager(config.get("stealth", {}))
     sm.activate()
 """
+
 from stealth.core import StealthManager
 
 __all__ = ["StealthManager"]

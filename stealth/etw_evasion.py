@@ -20,8 +20,10 @@ Usage::
     # ... do work ...
     evasion.restore()   # ETW restored
 """
+
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import logging
 import platform
@@ -41,13 +43,13 @@ PAGE_EXECUTE_READ = 0x20
 # ── x86-64 stub: ``xor eax, eax ; ret`` ─────────────────────────────
 #   31 C0    xor eax, eax   (set return value to 0 = STATUS_SUCCESS)
 #   C3       ret            (return immediately)
-_RET0_STUB_X64 = b"\x31\xC0\xC3"
+_RET0_STUB_X64 = b"\x31\xc0\xc3"
 
 # ── x86 (WoW64) stub: ``xor eax, eax ; ret 0x14`` ──────────────────
 #   EtwEventWrite on 32-bit uses stdcall with 5 args (0x14 bytes).
 #   31 C0       xor eax, eax
 #   C2 14 00    ret 0x14
-_RET0_STUB_X86 = b"\x31\xC0\xC2\x14\x00"
+_RET0_STUB_X86 = b"\x31\xc0\xc2\x14\x00"
 
 
 class ETWEvasion:
@@ -148,6 +150,7 @@ class ETWEvasion:
 
         # Choose stub based on architecture
         import struct as _struct
+
         is_64bit = _struct.calcsize("P") == 8
         self._stub = _RET0_STUB_X64 if is_64bit else _RET0_STUB_X86
         patch_size = len(self._stub)
@@ -173,7 +176,8 @@ class ETWEvasion:
 
         logger.debug(
             "EtwEventWrite at 0x%x, original bytes: %s",
-            func_addr, self._original_bytes.hex(),
+            func_addr,
+            self._original_bytes.hex(),
         )
 
         # ── Step 3: Make page writable ───────────────────────────
@@ -216,7 +220,8 @@ class ETWEvasion:
         self._patched = True
         logger.info(
             "ETW evasion active — EtwEventWrite patched at 0x%x (%d bytes)",
-            func_addr, patch_size,
+            func_addr,
+            patch_size,
         )
         return True
 
@@ -281,7 +286,5 @@ class ETWEvasion:
     def __del__(self) -> None:
         """Attempt to restore on garbage collection."""
         if self._patched:
-            try:
+            with contextlib.suppress(Exception):
                 self.restore()
-            except Exception:
-                pass

@@ -7,6 +7,7 @@ macOS.
 
 Falls back gracefully when pyobjc is not installed (see QUARTZ_AVAILABLE).
 """
+
 from __future__ import annotations
 
 import logging
@@ -18,13 +19,12 @@ logger = logging.getLogger(__name__)
 QUARTZ_AVAILABLE = False
 try:
     from Quartz import (
+        CGImageGetBitsPerPixel,  # noqa: F401 — availability check
         CGRectInfinite,
         CGWindowListCreateImage,
         kCGWindowImageDefault,
         kCGWindowListOptionOnScreenOnly,
     )
-    from Quartz import CGImageGetBitsPerPixel  # noqa: F401 — availability check
-    import Quartz
 
     QUARTZ_AVAILABLE = True
 except ImportError:
@@ -33,8 +33,8 @@ except ImportError:
 # CoreImage / CoreFoundation helpers for saving to PNG/JPEG.
 _CI_AVAILABLE = False
 try:
-    from Foundation import NSBitmapImageRep, NSData
-    from AppKit import NSImage, NSPNGFileType, NSJPEGFileType
+    from AppKit import NSImage, NSJPEGFileType, NSPNGFileType
+    from Foundation import NSBitmapImageRep
 
     _CI_AVAILABLE = True
 except ImportError:
@@ -43,12 +43,15 @@ except ImportError:
 # Fallback: use CoreGraphics destination for writing if AppKit is missing.
 _CG_DEST_AVAILABLE = False
 try:
+    from CoreFoundation import (
+        CFURLCreateWithFileSystemPath,
+        kCFURLPOSIXPathStyle,
+    )
     from Quartz import (
-        CGImageDestinationCreateWithURL,
         CGImageDestinationAddImage,
+        CGImageDestinationCreateWithURL,
         CGImageDestinationFinalize,
     )
-    from CoreFoundation import CFURLCreateWithFileSystemPath, kCFStringEncodingUTF8, kCFURLPOSIXPathStyle
 
     _CG_DEST_AVAILABLE = True
 except ImportError:
@@ -99,8 +102,7 @@ class QuartzScreenshotBackend:
             return _save_via_cgdest(cg_image, output_path, fmt, quality)
 
         logger.error(
-            "Cannot save screenshot — neither AppKit nor "
-            "CGImageDestination helpers are available."
+            "Cannot save screenshot — neither AppKit nor CGImageDestination helpers are available."
         )
         return False
 
@@ -108,6 +110,7 @@ class QuartzScreenshotBackend:
 # ------------------------------------------------------------------
 # AppKit-based saving (preferred — more common in pyobjc installs)
 # ------------------------------------------------------------------
+
 
 def _save_via_appkit(cg_image, output_path: Path, fmt: str, quality: int) -> bool:
     """Save *cg_image* using NSBitmapImageRep (AppKit)."""
@@ -138,6 +141,7 @@ def _save_via_appkit(cg_image, output_path: Path, fmt: str, quality: int) -> boo
 # CGImageDestination-based saving (fallback)
 # ------------------------------------------------------------------
 
+
 def _save_via_cgdest(cg_image, output_path: Path, fmt: str, quality: int) -> bool:
     """Save *cg_image* using CGImageDestination (CoreGraphics)."""
     try:
@@ -147,9 +151,7 @@ def _save_via_cgdest(cg_image, output_path: Path, fmt: str, quality: int) -> boo
             uti = "public.jpeg"
             options["kCGImageDestinationLossyCompressionQuality"] = quality / 100.0
 
-        url = CFURLCreateWithFileSystemPath(
-            None, str(output_path), kCFURLPOSIXPathStyle, False
-        )
+        url = CFURLCreateWithFileSystemPath(None, str(output_path), kCFURLPOSIXPathStyle, False)
         dest = CGImageDestinationCreateWithURL(url, uti, 1, None)
         if dest is None:
             logger.error("CGImageDestinationCreateWithURL returned None")

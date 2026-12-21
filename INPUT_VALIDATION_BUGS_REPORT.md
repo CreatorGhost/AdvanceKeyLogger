@@ -70,8 +70,10 @@ import signal
 import re
 from typing import Any
 
+
 def _timeout_handler(signum, frame):
     raise TimeoutError("Regex pattern matching exceeded timeout")
+
 
 @staticmethod
 def _matches(context: dict[str, Any], value: str, pattern: str) -> bool:
@@ -96,6 +98,7 @@ def _matches(context: dict[str, Any], value: str, pattern: str) -> bool:
 # Install: pip install regex
 import regex
 
+
 @staticmethod
 def _matches(context: dict[str, Any], value: str, pattern: str) -> bool:
     """Evaluate regex with timeout and catastrophic backtracking protection."""
@@ -115,15 +118,16 @@ def _matches(context: dict[str, Any], value: str, pattern: str) -> bool:
 ```python
 import re
 
+
 # In rule loading (engine/rule_engine.py)
 def _validate_regex_pattern(pattern: str) -> bool:
     """Validate regex pattern for ReDoS vulnerabilities."""
     dangerous_patterns = [
-        r'\(\w\+\)\+',      # (a+)+
-        r'\(\w\*\)\+',      # (a*)+
-        r'\(\w\+\)\*',      # (a+)*
-        r'\(\w\*\)\*',      # (a*)*
-        r'\[\w\+\]\+',      # [a]+
+        r"\(\w\+\)\+",  # (a+)+
+        r"\(\w\*\)\+",  # (a*)+
+        r"\(\w\+\)\*",  # (a+)*
+        r"\(\w\*\)\*",  # (a*)*
+        r"\[\w\+\]\+",  # [a]+
     ]
     for dangerous in dangerous_patterns:
         if re.search(dangerous, pattern):
@@ -205,7 +209,7 @@ def next_interval_with_backoff(self, consecutive_failures: int = 0) -> float:
 
     if consecutive_failures > 0:
         # 2^10 = 1024 maximum multiplier
-        backoff_factor = 2 ** consecutive_failures
+        backoff_factor = 2**consecutive_failures
         interval *= backoff_factor
 
     # Re-clamp after backoff
@@ -245,9 +249,7 @@ def _normalize_condition(expression: str) -> str:
     operators = ["matches", "contains", "startswith", "endswith"]
     result = expression
     for op in operators:
-        pattern = re.compile(
-            rf"([A-Za-z0-9_\\.]+)\s+{op}\s+([\"'].*?[\"'])"
-        )
+        pattern = re.compile(rf"([A-Za-z0-9_\\.]+)\s+{op}\s+([\"'].*?[\"'])")
         result = pattern.sub(rf"{op}(\1, \2)", result)
     return result
 ```
@@ -277,20 +279,23 @@ The regex engine struggles to find the correct closing quote due to the non-gree
 import re
 from enum import Enum
 
+
 class DSLOperator(Enum):
     MATCHES = "matches"
     CONTAINS = "contains"
     STARTSWITH = "startswith"
     ENDSWITH = "endswith"
 
+
 # Pre-compile patterns once at module load
 _DSL_PATTERNS = {
     op: re.compile(
         rf"([A-Za-z0-9_\.]+)\s+{op.value}\s+([\"'])(.*?)\2",  # Use backreference for matching quotes
-        re.DOTALL
+        re.DOTALL,
     )
     for op in DSLOperator
 }
+
 
 def _normalize_condition(expression: str) -> str:
     """Convert DSL infix syntax to function call syntax with input validation."""
@@ -304,10 +309,7 @@ def _normalize_condition(expression: str) -> str:
     for op in DSLOperator:
         try:
             # Use backreference \2 to match the same quote character
-            result = _DSL_PATTERNS[op].sub(
-                rf"{op.value}(\1, \2\3\2)",
-                result
-            )
+            result = _DSL_PATTERNS[op].sub(rf"{op.value}(\1, \2\3\2)", result)
         except Exception as e:
             logger.error("DSL normalization failed: %s", e)
             raise ValueError(f"Invalid DSL expression: {e}")
@@ -394,6 +396,7 @@ async def get_screenshot(request: Request, filename: str) -> Any:
 
         # Reject path separators to prevent /subdir/file attacks
         import os
+
         if os.sep != "/" and os.sep in filename:
             raise HTTPException(status_code=400, detail="Invalid filename")
 
@@ -427,6 +430,7 @@ async def get_screenshot(request: Request, filename: str) -> Any:
     requested_path = await asyncio.to_thread(_resolve_screenshot_path)
 
     from fastapi.responses import FileResponse
+
     return FileResponse(str(requested_path), media_type="image/png")
 ```
 
@@ -485,6 +489,7 @@ While FastAPI's type hint `frame_id: int` provides some validation, there are ed
 **Add explicit bounds validation:**
 ```python
 from fastapi import HTTPException, Path, Query
+
 
 @session_api_router.get("/{session_id}/frames/{frame_id}")
 async def get_frame(
@@ -586,19 +591,21 @@ When agent connects/disconnects, injected log entries appear in log files:
 ```python
 import re
 
+
 def _sanitize_agent_id(agent_id: str) -> str:
     """Remove potentially dangerous characters from agent_id for logging."""
     if not isinstance(agent_id, str):
         agent_id = str(agent_id)
 
     # Remove or replace newlines, carriage returns, null bytes
-    sanitized = re.sub(r'[\x00\n\r\t]', '', agent_id)
+    sanitized = re.sub(r"[\x00\n\r\t]", "", agent_id)
 
     # Remove ANSI escape sequences
-    sanitized = re.sub(r'\x1b\[[0-9;]*m', '', sanitized)
+    sanitized = re.sub(r"\x1b\[[0-9;]*m", "", sanitized)
 
     # Truncate to reasonable length
     return sanitized[:128]
+
 
 # Usage
 logger.info("Agent %s connected", _sanitize_agent_id(agent_id))
@@ -610,10 +617,13 @@ Or use structured logging:
 ```python
 import logging
 
-logger.info("agent_connection", extra={
-    "agent_id": agent_id,  # Structured fields, not interpolated
-    "event": "connected",
-})
+logger.info(
+    "agent_connection",
+    extra={
+        "agent_id": agent_id,  # Structured fields, not interpolated
+        "event": "connected",
+    },
+)
 ```
 
 ---
@@ -677,6 +687,7 @@ Dashboard server becomes unresponsive due to memory allocation and parsing time.
 import json
 from typing import Any
 
+
 class JSONDecoder(json.JSONDecoder):
     """JSON decoder with limits on nesting depth and object/array sizes."""
 
@@ -709,6 +720,7 @@ class JSONDecoder(json.JSONDecoder):
                 raise ValueError(f"JSON array exceeds size limit ({self.MAX_ARRAY_SIZE})")
             for item in obj:
                 self._validate_object(item, depth + 1)
+
 
 # Usage
 async def _process_dashboard_command(data: str, websocket: WebSocket) -> None:
@@ -780,7 +792,9 @@ def __init__(self, config: dict[str, Any]) -> None:
     try:
         reload_interval = float(reload_seconds)
         if reload_interval <= 0 or reload_interval > 3600:  # 1 hour max
-            raise ValueError(f"reload_interval must be between 0 and 3600 seconds, got {reload_interval}")
+            raise ValueError(
+                f"reload_interval must be between 0 and 3600 seconds, got {reload_interval}"
+            )
     except (TypeError, ValueError) as e:
         logger.error("Invalid reload_interval_seconds in config: %s", e)
         reload_interval = 2.0  # Safe default
@@ -849,17 +863,16 @@ def test_regex_dos_protection():
     """Verify ReDoS patterns are handled safely."""
     evaluator = SafeEvaluator()
     # Should not hang
-    result = evaluator.evaluate(
-        'matches(buffer, "(a+)+$")',
-        {"buffer": "a" * 100 + "b"}
-    )
+    result = evaluator.evaluate('matches(buffer, "(a+)+$")', {"buffer": "a" * 100 + "b"})
     assert result is False  # Should timeout/return False, not hang
+
 
 # Test integer overflow
 def test_backoff_overflow():
     jitter = BeaconJitter()
     interval = jitter.next_interval_with_backoff(consecutive_failures=999)
     assert interval <= jitter._max * 32  # Should be bounded
+
 
 # Test path traversal protection
 def test_path_traversal():

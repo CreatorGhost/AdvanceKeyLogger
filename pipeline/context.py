@@ -1,6 +1,7 @@
 """
 Shared pipeline context passed to all middleware.
 """
+
 from __future__ import annotations
 
 import time

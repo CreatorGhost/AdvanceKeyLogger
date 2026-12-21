@@ -52,6 +52,25 @@ Platform-specific flags including:
 - Innocuous binary metadata per OS (app name, company, description)
 - `--python-flag=no_docstrings,no_annotations` for hardened builds
 
+## Payload Presets, Launchers & ISO Bundles
+
+Additional build helpers in [`build/`](../build/):
+
+- **`build/presets.py`** — mission presets (`full_monitor`, `stealth_implant`,
+  `credential_grabber`, `recon`, `session_spy`, `carrier_delivery`) used by the
+  `/deploy` one-click flow.
+- **`build/ps_launcher.py`** — in-memory PowerShell launcher with AMSI/ETW
+  patching, plus a `.cmd` base64-encoded wrapper.
+- **`build/iso.py`** — pure-Python ISO9660 bundle builder for drop folders.
+- **`build/config_builder.py`** — merges payload forms onto the default config.
+- **`build/scripts.py`** — generates `deploy.sh`, `deploy.ps1`, `deploy.cmd`,
+  and staged stub scripts.
+
+Nuitka compiles for the host OS only: a Linux container builds a Linux binary,
+macOS builds macOS, and Windows builds Windows. Config, script, stub, launcher,
+ClickFix, and ISO artifacts can be generated for any target OS regardless of
+the operator host.
+
 ## Requirements
 
 - **Python:** 3.10+

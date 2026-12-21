@@ -18,8 +18,10 @@ Usage::
     bridge.hide_file_prefix(".cache")
     bridge.hide_port(8443)
 """
+
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import ctypes.util
 import logging
@@ -58,11 +60,11 @@ def _IOW(type_char: str, nr: int, size: int) -> int:
     )
 
 
-HIDE_PID    = _IOW('H', 1, 4)               # int
-UNHIDE_PID  = _IOW('H', 2, 4)               # int
-HIDE_PREFIX = _IOW('H', 3, 256)              # char[256]
-HIDE_PORT   = _IOW('H', 4, 2)               # unsigned short
-UNHIDE_PORT = _IOW('H', 5, 2)               # unsigned short
+HIDE_PID = _IOW("H", 1, 4)  # int
+UNHIDE_PID = _IOW("H", 2, 4)  # int
+HIDE_PREFIX = _IOW("H", 3, 256)  # char[256]
+HIDE_PORT = _IOW("H", 4, 2)  # unsigned short
+UNHIDE_PORT = _IOW("H", 5, 2)  # unsigned short
 
 _LINUX_DEV_PATH = "/dev/.null"
 
@@ -144,10 +146,8 @@ class KernelBridge:
     def close(self) -> None:
         """Release resources."""
         if self._dev_fd >= 0:
-            try:
+            with contextlib.suppress(OSError):
                 os.close(self._dev_fd)
-            except OSError:
-                pass
             self._dev_fd = -1
         self._dylib = None
 
@@ -232,9 +232,12 @@ class KernelBridge:
         """Check if the minifilter driver is loaded via fltmc."""
         try:
             import subprocess
+
             result = subprocess.run(
                 ["fltmc", "filters"],
-                capture_output=True, text=True, timeout=5,
+                capture_output=True,
+                text=True,
+                timeout=5,
             )
             if result.returncode != 0:
                 return False
@@ -281,7 +284,7 @@ class KernelBridge:
             )
 
             kernel32.CloseHandle(port)
-            return hr == 0
+            return bool(hr == 0)
 
         except Exception as exc:
             logger.debug("Windows minifilter command failed: %s", exc)

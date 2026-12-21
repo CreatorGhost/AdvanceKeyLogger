@@ -6,17 +6,17 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import json
+import contextlib
 import logging
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Header, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel, field_validator
 
+from agent_controller import AgentCapabilities, AgentMetadata, AgentStatus, CommandStatus
 from fleet.auth import FleetAuth
 from fleet.controller import FleetController
-from agent_controller import AgentMetadata, AgentCapabilities, AgentStatus, CommandStatus
 from utils.crypto import verify_with_public_key
 
 logger = logging.getLogger(__name__)
@@ -27,23 +27,26 @@ router = APIRouter(tags=["fleet"])
 
 
 def get_controller(request: Request) -> FleetController:
-    if not getattr(request.app.state, "fleet_controller", None):
+    controller: FleetController | None = getattr(request.app.state, "fleet_controller", None)
+    if not controller:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Fleet services unavailable"
         )
-    return request.app.state.fleet_controller
+    return controller
 
 
 def get_auth_service(request: Request) -> FleetAuth:
-    if not getattr(request.app.state, "fleet_auth", None):
+    auth_service: FleetAuth | None = getattr(request.app.state, "fleet_auth", None)
+    if not auth_service:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Auth services unavailable"
         )
-    return request.app.state.fleet_auth
+    return auth_service
 
 
 async def verify_agent_token(
-    authorization: str = Header(None), auth_service: FleetAuth = Depends(get_auth_service)
+    authorization: str = Header(None),
+    auth_service: FleetAuth = Depends(get_auth_service),  # noqa: B008
 ) -> str:
     """Verify Bearer token and return agent_id."""
     if not authorization:
@@ -68,9 +71,9 @@ async def verify_agent_token(
 
 async def verify_signature(
     request: Request,
-    x_signature: Optional[str] = Header(None, alias="X-Signature"),
+    x_signature: str | None = Header(None, alias="X-Signature"),
     agent_id: str = Depends(verify_agent_token),
-    controller: FleetController = Depends(get_controller),
+    controller: FleetController = Depends(get_controller),  # noqa: B008
 ) -> str:
     """Verify message signature if required by config.
 
@@ -111,7 +114,7 @@ async def verify_signature(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid signature encoding (expected base64)",
-        )
+        ) from None
 
     # Verify signature
     if not verify_with_public_key(public_key_pem, body, signature):
@@ -136,9 +139,11 @@ class RegisterRequest(BaseModel):
     platform: str
     version: str
     public_key: str
-    capabilities: Dict[str, bool] = {}
-    metadata: Dict[str, Any] = {}
-    enrollment_key: Optional[str] = None  # Optional pre-shared key for enrollment validation
+    capabilities: dict[str, bool] = {}
+    metadata: dict[str, Any] = {}
+    enrollment_key: str | None = None  # Optional pre-shared key for enrollment validation
+    tags: list[str] = []
+    payload_id: str | None = None
 
     @field_validator("agent_id")
     @classmethod
@@ -148,16 +153,20 @@ class RegisterRequest(BaseModel):
         if not v or len(v) > 128:
             raise ValueError("agent_id must be 1-128 characters")
         if not re.match(r"^[a-zA-Z0-9_\-\.]+$", v):
-            raise ValueError("agent_id may only contain alphanumeric characters, hyphens, underscores, and dots")
+            raise ValueError(
+                "agent_id may only contain alphanumeric characters, hyphens, underscores, and dots"
+            )
         return v
 
     @field_validator("metadata")
     @classmethod
-    def validate_metadata_size(cls, v: Dict[str, Any]) -> Dict[str, Any]:
+    def validate_metadata_size(cls, v: dict[str, Any]) -> dict[str, Any]:
         import json as _json
 
         if len(_json.dumps(v)) > _MAX_METADATA_SIZE:
-            raise ValueError(f"metadata must be less than {_MAX_METADATA_SIZE} bytes when serialized")
+            raise ValueError(
+                f"metadata must be less than {_MAX_METADATA_SIZE} bytes when serialized"
+            )
         return v
 
 
@@ -166,30 +175,50 @@ class TokenResponse(BaseModel):
     refresh_token: str
     expires_in: int
     token_type: str = "Bearer"
-    controller_public_key: Optional[str] = None
+    controller_public_key: str | None = None
 
 
 class HeartbeatRequest(BaseModel):
     status: str = "ONLINE"
     uptime: float = 0.0
-    metrics: Dict[str, Any] = {}
+    metrics: dict[str, Any] = {}
 
 
 class CommandResponseRequest(BaseModel):
-    result: Dict[str, Any]
+    result: dict[str, Any]
     success: bool
-    error: Optional[str] = None
+    error: str | None = None
 
 
 # Endpoints
+
+
+def _enrollment_key_valid(request: Request, controller: FleetController, key: str) -> bool:
+    """Return True when *key* is a non-revoked enrollment key."""
+    key = (key or "").strip()
+    if not key:
+        return False
+    try:
+        if controller.storage.validate_enrollment_key(key):
+            return True
+    except Exception:
+        logger.debug("Enrollment key storage validation failed", exc_info=True)
+    config = getattr(request.app.state, "config", {}) or {}
+    configured = config.get("fleet", {}).get("enrollment", {}).get("keys", []) or []
+    for entry in configured:
+        if not isinstance(entry, dict):
+            continue
+        if str(entry.get("key", "")) == key and not entry.get("revoked", False):
+            return True
+    return False
 
 
 @router.post("/register", response_model=TokenResponse)
 async def register_agent(
     req: RegisterRequest,
     request: Request,
-    controller: FleetController = Depends(get_controller),
-    auth_service: FleetAuth = Depends(get_auth_service),
+    controller: FleetController = Depends(get_controller),  # noqa: B008
+    auth_service: FleetAuth = Depends(get_auth_service),  # noqa: B008
 ):
     """Register a new agent and return auth tokens."""
     try:
@@ -197,12 +226,35 @@ async def register_agent(
         # Get IP from request if behind proxy?
         ip = request.client.host if request.client else "0.0.0.0"
 
-        # Build tags set, including enrollment key if provided
-        # TODO: Validate enrollment key against a configured allow-list before
-        # accepting the registration. Currently the key is stored but not verified.
+        config = getattr(request.app.state, "config", {}) or {}
+        enrollment_cfg = config.get("fleet", {}).get("enrollment", {}) or {}
+        if enrollment_cfg.get("required", False) and not _enrollment_key_valid(
+            request, controller, req.enrollment_key or ""
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Enrollment key missing, invalid, or revoked",
+            )
+
+        # Build tags set, including enrollment key and payload/campaign tags
         tags: set[str] = set()
         if req.enrollment_key:
             tags.add(f"enrollment_key:{req.enrollment_key}")
+        for tag in req.tags or []:
+            if isinstance(tag, str) and tag:
+                tags.add(tag)
+
+        campaign = ""
+        payload_id = (req.payload_id or "").strip()
+        for tag in list(tags):
+            if tag.startswith("campaign:"):
+                campaign = tag[len("campaign:") :]
+            elif tag.startswith("payload:") and not payload_id:
+                payload_id = tag[len("payload:") :]
+        if payload_id:
+            tags.add(f"payload:{payload_id}")
+        if campaign:
+            tags.add(f"campaign:{campaign}")
 
         metadata = AgentMetadata(
             agent_id=req.agent_id,
@@ -216,6 +268,8 @@ async def register_agent(
             first_seen=time.time(),
             last_seen=time.time(),
             tags=tags,
+            campaign=campaign,
+            payload_id=payload_id,
         )
 
         # Register with controller (async — handles storage I/O internally).
@@ -240,7 +294,8 @@ async def register_agent(
         if token_entries:
             try:
                 await asyncio.to_thread(
-                    controller.storage.create_tokens_batch, token_entries,
+                    controller.storage.create_tokens_batch,
+                    token_entries,
                 )
             except Exception as tok_exc:
                 # Token JTI persistence failed — the agent would receive tokens
@@ -248,10 +303,8 @@ async def register_agent(
                 # unknown JTIs as revoked, effectively locking the agent out.
                 # Roll back the registration so the agent can retry cleanly.
                 logger.error("Token JTI persistence failed, rolling back registration: %s", tok_exc)
-                try:
+                with contextlib.suppress(Exception):
                     await asyncio.to_thread(controller.unregister_agent, req.agent_id)
-                except Exception:
-                    pass
                 raise HTTPException(
                     status_code=500,
                     detail="Registration failed (token persistence error)",
@@ -266,6 +319,8 @@ async def register_agent(
 
         return tokens
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Registration failed: {e}")
         raise HTTPException(status_code=500, detail="Registration failed") from e
@@ -276,8 +331,8 @@ async def heartbeat(
     req: HeartbeatRequest,
     request: Request,
     agent_id: str = Depends(verify_agent_token),
-    controller: FleetController = Depends(get_controller),
-    x_signature: Optional[str] = Header(None, alias="X-Signature"),
+    controller: FleetController = Depends(get_controller),  # noqa: B008
+    x_signature: str | None = Header(None, alias="X-Signature"),
 ):
     """Receive heartbeat from agent (optionally with signature verification)."""
     # Verify signature if required
@@ -306,7 +361,7 @@ async def heartbeat(
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid signature encoding (expected base64)",
-            )
+            ) from None
         public_key_pem = agent_data["public_key"].encode("utf-8")
         if not verify_with_public_key(public_key_pem, body, signature):
             raise HTTPException(status_code=401, detail="Invalid signature")
@@ -318,7 +373,7 @@ async def heartbeat(
 @router.get("/commands")
 async def get_commands(
     agent_id: str = Depends(verify_agent_token),
-    controller: FleetController = Depends(get_controller),
+    controller: FleetController = Depends(get_controller),  # noqa: B008
 ):
     """Poll for pending commands."""
     # Acquire the controller lock to safely read command_queues and mutate
@@ -357,7 +412,8 @@ async def get_commands(
         except Exception as exc:
             logger.warning(
                 "Failed to persist SENT status for command %s: %s",
-                cmd.command_id, exc,
+                cmd.command_id,
+                exc,
             )
 
     return {"commands": commands}
@@ -369,8 +425,8 @@ async def command_response(
     req: CommandResponseRequest,
     request: Request,
     agent_id: str = Depends(verify_agent_token),
-    controller: FleetController = Depends(get_controller),
-    x_signature: Optional[str] = Header(None, alias="X-Signature"),
+    controller: FleetController = Depends(get_controller),  # noqa: B008
+    x_signature: str | None = Header(None, alias="X-Signature"),
 ):
     """Submit command execution result (optionally with signature verification)."""
     # Verify signature if required
@@ -399,10 +455,28 @@ async def command_response(
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid signature encoding (expected base64)",
-            )
+            ) from None
         public_key_pem = agent_data["public_key"].encode("utf-8")
         if not verify_with_public_key(public_key_pem, body, signature):
             raise HTTPException(status_code=401, detail="Invalid signature")
 
     await controller.handle_command_response(agent_id, cmd_id, req.model_dump())
+    if req.success and isinstance(req.result, dict):
+        items = req.result.get("items")
+        command = controller.get_command(cmd_id)
+        if (
+            command is not None
+            and command.action == "harvest"
+            and isinstance(items, list)
+            and items
+        ):
+            from dashboard.alerts import emit_alert
+
+            emit_alert(
+                request.app.state,
+                "harvest_items",
+                f"{len(items)} harvest item(s) collected",
+                agent_id=agent_id,
+                data={"count": len(items)},
+            )
     return {"status": "received"}

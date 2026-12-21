@@ -16,17 +16,17 @@ Usage::
     masker = ProcessMasker(config)
     masker.apply()
 """
+
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import logging
-import os
 import platform
 import random
 import shutil
 import sys
 import threading
-import time
 from pathlib import Path
 from typing import Any
 
@@ -223,10 +223,8 @@ class ProcessMasker:
 
     @staticmethod
     def _apply_console_title(name: str) -> None:
-        try:
+        with contextlib.suppress(Exception):
             ctypes.windll.kernel32.SetConsoleTitleW(name)  # type: ignore[attr-defined]
-        except Exception:
-            pass
 
     # ── Thread sanitisation ──────────────────────────────────────────
 

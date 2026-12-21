@@ -1,3 +1,7 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "AdvanceKeyLogger"
 version = "0.1.0"
@@ -33,10 +37,30 @@ transports = [
     "redis>=5.0.0",
     "websockets>=11.0",
 ]
-# All optional dependencies
+# Optional stealth helpers - install with: pip install .[stealth]
+stealth = [
+    "setproctitle>=1.3.0",
+    "fake-useragent>=2.0.0",
+]
+# Optional audio capture - install with: pip install .[audio]
+audio = [
+    "sounddevice>=0.4.6",
+    "numpy>=1.24.0",
+]
+# Native payload compilation (Nuitka)
+build = [
+    "nuitka>=2.0.0",
+]
+# All optional dependencies (requirements.txt is the full dev/victim set,
+# including platform-specific macOS pyobjc frameworks)
 all = [
     "redis>=5.0.0",
     "websockets>=11.0",
+    "setproctitle>=1.3.0",
+    "fake-useragent>=2.0.0",
+    "sounddevice>=0.4.6",
+    "numpy>=1.24.0",
+    "nuitka>=2.0.0",
 ]
 
 [project.scripts]
@@ -63,9 +87,94 @@ quote-style = "double"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-v --tb=short"
+markers = ["docker: requires Docker operator/victim containers"]
+
+[tool.setuptools]
+py-modules = ["main", "agent_controller"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = [
+    "biometrics*",
+    "build*",
+    "c2*",
+    "capture*",
+    "carrier*",
+    "config*",
+    "crypto*",
+    "dashboard*",
+    "engine*",
+    "fleet*",
+    "harvest*",
+    "pipeline*",
+    "profiler*",
+    "recording*",
+    "rootkit*",
+    "server*",
+    "service*",
+    "stealth*",
+    "storage*",
+    "sync*",
+    "transport*",
+    "utils*",
+]
 
 [tool.mypy]
 python_version = "3.10"
 warn_return_any = true
 warn_unused_configs = true
 ignore_missing_imports = true
+exclude = ["^venv/", "^legacy/"]
+
+# Optional Redis client types and dynamic event loops.
+[[tool.mypy.overrides]]
+module = ["utils.redis_queue"]
+disable_error_code = ["union-attr", "arg-type", "str-unpack", "assignment"]
+
+# Starlette's Jinja2 TemplateResponse is untyped.
+[[tool.mypy.overrides]]
+module = ["dashboard.routes.pages"]
+disable_error_code = ["no-any-return"]
+
+# Windows-only winreg/ctypes modules are stubs on non-Windows hosts.
+[[tool.mypy.overrides]]
+module = ["service.windows_service", "c2.dns_tunnel"]
+disable_error_code = ["attr-defined"]
+
+# Dynamic requests adapter / response metadata access.
+[[tool.mypy.overrides]]
+module = ["c2.domain_fronting"]
+disable_error_code = ["override", "index", "no-any-return"]
+
+# Platform service manager delegates to external commands.
+[[tool.mypy.overrides]]
+module = ["service.manager"]
+disable_error_code = ["no-any-return"]
+
+# Win32/OS dynamic attribute access.
+[[tool.mypy.overrides]]
+module = [
+    "pipeline.middleware.context_annotator",
+    "capture.window_capture",
+    "harvest.browser_creds",
+    "stealth.process_hollowing",
+    "stealth.memory_cloak",
+]
+disable_error_code = ["attr-defined"]
+
+# ctypes c_char array construction.
+[[tool.mypy.overrides]]
+module = ["stealth.etw_evasion"]
+disable_error_code = ["misc"]
+
+# Tests use dynamic TestClient/app/state fixtures and untyped helpers.
+[[tool.mypy.overrides]]
+module = ["tests.*"]
+disable_error_code = [
+    "attr-defined",
+    "union-attr",
+    "misc",
+    "index",
+    "assignment",
+    "no-any-return",
+]

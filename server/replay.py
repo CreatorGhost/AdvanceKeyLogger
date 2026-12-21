@@ -11,8 +11,10 @@ Usage::
     if cache.seen("envelope-id-123"):
         reject_as_replay()
 """
+
 from __future__ import annotations
 
+import contextlib
 import logging
 import sqlite3
 import threading
@@ -107,8 +109,7 @@ class ReplayCache:
             return
         try:
             self._db.execute(
-                "INSERT OR REPLACE INTO sequence_tracker (sender_key, last_sequence) "
-                "VALUES (?, ?)",
+                "INSERT OR REPLACE INTO sequence_tracker (sender_key, last_sequence) VALUES (?, ?)",
                 (sender_key, sequence),
             )
             self._db.commit()
@@ -117,10 +118,8 @@ class ReplayCache:
 
     def close(self) -> None:
         if self._db:
-            try:
+            with contextlib.suppress(Exception):
                 self._db.close()
-            except Exception:
-                pass
             self._db = None
 
     # ── Internal ─────────────────────────────────────────────────

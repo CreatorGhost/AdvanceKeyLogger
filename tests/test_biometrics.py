@@ -1,10 +1,11 @@
 """Tests for biometrics modules."""
+
 from __future__ import annotations
 
 import time
 
-from biometrics.collector import BiometricsCollector
 from biometrics.analyzer import BiometricsAnalyzer
+from biometrics.collector import BiometricsCollector
 from biometrics.matcher import ProfileMatcher
 
 
@@ -67,6 +68,20 @@ def test_analyzer_pressure_variance():
 
 def test_matcher_distance():
     matcher = ProfileMatcher(threshold=10.0)
-    a = {"avg_dwell_ms": 100, "avg_flight_ms": 120, "error_rate": 1.0, "pressure_variance": 5.0, "digraph_model": {}, "trigraph_model": {}}
-    b = {"avg_dwell_ms": 101, "avg_flight_ms": 119, "error_rate": 1.0, "pressure_variance": 5.0, "digraph_model": {}, "trigraph_model": {}}
+    a = {
+        "avg_dwell_ms": 100,
+        "avg_flight_ms": 120,
+        "error_rate": 1.0,
+        "pressure_variance": 5.0,
+        "digraph_model": {},
+        "trigraph_model": {},
+    }
+    b = {
+        "avg_dwell_ms": 101,
+        "avg_flight_ms": 119,
+        "error_rate": 1.0,
+        "pressure_variance": 5.0,
+        "digraph_model": {},
+        "trigraph_model": {},
+    }
     assert matcher.is_match(a, b) is True

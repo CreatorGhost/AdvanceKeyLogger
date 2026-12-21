@@ -1,6 +1,7 @@
 """
 Cross-platform service manager.
 """
+
 from __future__ import annotations
 
 import os
@@ -57,9 +58,7 @@ class ServiceManager:
     def _build_spec(self) -> ServiceSpec:
         service_cfg = self._config.get("service", {})
         name = str(service_cfg.get("name", "system-helper"))
-        description = str(
-            service_cfg.get("description", "System Helper Service")
-        )
+        description = str(service_cfg.get("description", "System Helper Service"))
         config_path = service_cfg.get("config_path") or ""
         if not config_path:
             config_path = os.path.expanduser(
@@ -82,11 +81,14 @@ class ServiceManager:
     def _get_manager(self):
         if self._platform == "linux":
             from service.linux_systemd import SystemdManager
+
             return SystemdManager()
         if self._platform == "darwin":
             from service.macos_launchd import LaunchdManager
+
             return LaunchdManager()
         if self._platform == "windows":
             from service.windows_service import WindowsServiceManager
+
             return WindowsServiceManager()
         raise RuntimeError(f"Unsupported platform: {self._platform}")

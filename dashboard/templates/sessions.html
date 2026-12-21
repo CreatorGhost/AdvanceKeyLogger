@@ -4,9 +4,23 @@
 {% block page_title %}Session Recordings{% endblock %}
 
 {% block content %}
+<div class="page-head">
+    <div>
+        <div class="eyebrow">Replay</div>
+        <h1>Session Recordings</h1>
+        <p>Review screenshot + input timelines from recorded sessions.</p>
+    </div>
+</div>
+
 <!-- Controls -->
 <div class="card">
     <div class="filter-bar" style="padding:0">
+        <div class="filter-group">
+            <label class="filter-label">Agent</label>
+            <select id="sessionAgentFilter" class="form-select">
+                <option value="">All Agents</option>
+            </select>
+        </div>
         <div class="filter-group">
             <label class="filter-label">Status</label>
             <select id="sessionStatus" class="form-select">

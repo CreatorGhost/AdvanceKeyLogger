@@ -10,10 +10,11 @@ Usage:
         def send(self, data: bytes, metadata: dict) -> bool: ...
         def disconnect(self) -> None: ...
 """
+
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
 import logging
+from abc import ABC, abstractmethod
 from typing import Any
 
 

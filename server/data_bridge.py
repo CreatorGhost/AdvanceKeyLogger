@@ -22,8 +22,10 @@ Usage::
     bridge.ingest_payload(decrypted_bytes, sender_id="agent-1")
     bridge.close()
 """
+
 from __future__ import annotations
 
+import contextlib
 import gzip
 import io
 import json
@@ -54,7 +56,7 @@ class DataBridge:
     def __init__(self, db_path: str = "./data/captures.db") -> None:
         self._db_path = Path(db_path)
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._conn = sqlite3.connect(str(self._db_path), check_same_thread=False)
         try:
             self._conn.execute("PRAGMA journal_mode=WAL")
@@ -77,8 +79,18 @@ class DataBridge:
                 sent INTEGER DEFAULT 0,
                 agent_id TEXT DEFAULT ''
             );
+            CREATE TABLE IF NOT EXISTS harvest_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                agent_id TEXT DEFAULT '',
+                harvest_type TEXT NOT NULL,
+                data TEXT NOT NULL,
+                created_at REAL NOT NULL
+            );
             CREATE INDEX IF NOT EXISTS idx_captures_type ON captures(type);
             CREATE INDEX IF NOT EXISTS idx_captures_ts ON captures(timestamp);
+            CREATE INDEX IF NOT EXISTS idx_harvest_agent_created
+                ON harvest_items(agent_id, created_at);
+            CREATE INDEX IF NOT EXISTS idx_harvest_type ON harvest_items(harvest_type);
         """)
         columns = {row[1] for row in self._conn.execute("PRAGMA table_info(captures)")}
         if "agent_id" not in columns:
@@ -115,14 +127,26 @@ class DataBridge:
             records = data.get("records", [])
             system_info = data.get("system", {})
 
+            count = 0
+            harvest_items = data.get("harvest_items")
+            if isinstance(harvest_items, list):
+                count += self._insert_harvest_items(harvest_items, sender_id)
+
             if not records:
                 # Single record (non-bundled payload)
                 if "type" in data:
                     records = [data]
+                elif harvest_items:
+                    logger.debug(
+                        "Ingested %d harvest items from %s",
+                        count,
+                        sender_id or "unknown",
+                    )
+                    return count
                 else:
-                    return self._insert_raw(payload, sender_id)
+                    return count + self._insert_raw(payload, sender_id)
 
-            count = self._insert_records(records, sender_id, system_info)
+            count += self._insert_records(records, sender_id, system_info)
             logger.debug("Ingested %d records from %s", count, sender_id or "unknown")
             return count
 
@@ -157,24 +181,42 @@ class DataBridge:
         sender_id: str,
         system_info: dict[str, Any],
     ) -> int:
-        """Insert parsed records into SQLite."""
+        """Insert parsed records into SQLite, routing harvest records aside."""
         count = 0
+        harvest_items: list[dict[str, Any]] = []
         with self._lock:
             for record in records:
                 try:
                     capture_type = record.get("type", "unknown")
                     data = record.get("data", "")
-                    if isinstance(data, (dict, list)):
-                        data = json.dumps(data)
                     file_path = record.get("path", "") or record.get("file_path", "")
                     file_size = record.get("size", 0) or 0
                     timestamp = record.get("timestamp") or time.time()
+                    record_agent = str(record.get("agent_id") or sender_id)
+
+                    if capture_type == "harvest":
+                        item = data if isinstance(data, dict) else record
+                        if isinstance(item, dict):
+                            item = dict(item)
+                            item.setdefault("timestamp", timestamp)
+                            item.setdefault("agent_id", record_agent)
+                            harvest_items.append(item)
+                        continue
+
+                    if isinstance(data, (dict, list)):
+                        data = json.dumps(data)
 
                     self._conn.execute(
                         "INSERT INTO captures (type, data, file_path, file_size, "
                         "timestamp, sent, agent_id) VALUES (?, ?, ?, ?, ?, 1, ?)",
-                        (capture_type, str(data), str(file_path), int(file_size),
-                         float(timestamp), sender_id),
+                        (
+                            capture_type,
+                            str(data),
+                            str(file_path),
+                            int(file_size),
+                            float(timestamp),
+                            record_agent,
+                        ),
                     )
                     count += 1
                 except Exception as exc:
@@ -184,26 +226,67 @@ class DataBridge:
                 try:
                     self._conn.commit()
                 except Exception as exc:
-                    logger.warning("Database commit failed, rolling back %d records: %s", count, exc)
+                    logger.warning(
+                        "Database commit failed, rolling back %d records: %s",
+                        count,
+                        exc,
+                    )
                     try:
                         self._conn.rollback()
                     except Exception:
                         logger.error("Database rollback failed after commit error", exc_info=True)
                     return 0
 
+        if harvest_items:
+            count += self._insert_harvest_items(harvest_items, sender_id)
+
+        return count
+
+    def _insert_harvest_items(self, items: list[dict[str, Any]], agent_id: str) -> int:
+        """Insert harvest items into their own table."""
+        now = time.time()
+        count = 0
+        with self._lock:
+            for item in items:
+                try:
+                    if not isinstance(item, dict):
+                        continue
+                    harvest_type = str(item.get("harvest_type") or item.get("type") or "unknown")
+                    created_at = float(item.get("created_at") or item.get("timestamp") or now)
+                    item_agent = str(item.get("agent_id") or agent_id)
+                    self._conn.execute(
+                        "INSERT INTO harvest_items "
+                        "(agent_id, harvest_type, data, created_at) "
+                        "VALUES (?, ?, ?, ?)",
+                        (item_agent, harvest_type, json.dumps(item, default=str), created_at),
+                    )
+                    count += 1
+                except Exception as exc:
+                    logger.debug("Failed to insert harvest item: %s", exc)
+
+            if count > 0:
+                try:
+                    self._conn.commit()
+                except Exception as exc:
+                    logger.warning("Harvest commit failed, rolling back %d items: %s", count, exc)
+                    try:
+                        self._conn.rollback()
+                    except Exception:
+                        logger.error("Harvest rollback failed after commit error", exc_info=True)
+                    return 0
         return count
 
     def _insert_raw(self, payload: bytes, sender_id: str) -> int:
         """Insert a raw non-JSON payload as a binary capture record."""
         import base64
+
         with self._lock:
             try:
                 data_b64 = base64.b64encode(payload).decode("utf-8")
                 self._conn.execute(
                     "INSERT INTO captures (type, data, file_path, file_size, "
                     "timestamp, sent, agent_id) VALUES (?, ?, ?, ?, ?, 1, ?)",
-                    ("raw_payload", data_b64, "", len(payload),
-                     time.time(), sender_id),
+                    ("raw_payload", data_b64, "", len(payload), time.time(), sender_id),
                 )
                 self._conn.commit()
                 return 1
@@ -214,13 +297,12 @@ class DataBridge:
         """Return total number of ingested records."""
         try:
             cursor = self._conn.execute("SELECT COUNT(*) FROM captures")
-            return cursor.fetchone()[0]
+            row = cursor.fetchone()
+            return int(row[0]) if row else 0
         except Exception:
             return 0
 
     def close(self) -> None:
         """Close the database connection."""
-        try:
+        with contextlib.suppress(Exception):
             self._conn.close()
-        except Exception:
-            pass

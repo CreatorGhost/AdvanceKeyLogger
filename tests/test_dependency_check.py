@@ -1,9 +1,8 @@
 """Tests for utils.dependency_check module."""
+
 from __future__ import annotations
 
 from unittest import mock
-
-import pytest
 
 from utils.dependency_check import (
     check_and_install_dependencies,
@@ -27,7 +26,9 @@ class TestInstallPackage:
 
     def test_success(self):
         completed = mock.Mock(returncode=0, stderr="")
-        with mock.patch("utils.dependency_check.subprocess.run", return_value=completed) as run_mock:
+        with mock.patch(
+            "utils.dependency_check.subprocess.run", return_value=completed
+        ) as run_mock:
             assert install_package("some-pkg") is True
             run_mock.assert_called_once()
 
@@ -38,6 +39,7 @@ class TestInstallPackage:
 
     def test_timeout(self):
         import subprocess
+
         with mock.patch(
             "utils.dependency_check.subprocess.run",
             side_effect=subprocess.TimeoutExpired(cmd="pip", timeout=5),
@@ -63,7 +65,9 @@ class TestCheckAndInstallDependencies:
     def test_missing_with_auto_install_success(self):
         pkg_map = {"nonexistent_xyz": "fake-pkg"}
         with mock.patch("utils.dependency_check.install_package", return_value=True) as ip:
-            installed, failed = check_and_install_dependencies(auto_install=True, package_map=pkg_map)
+            installed, failed = check_and_install_dependencies(
+                auto_install=True, package_map=pkg_map
+            )
             ip.assert_called_once_with("fake-pkg")
         assert installed == ["fake-pkg"]
         assert failed == []
@@ -71,6 +75,8 @@ class TestCheckAndInstallDependencies:
     def test_missing_with_auto_install_failure(self):
         pkg_map = {"nonexistent_xyz": "fake-pkg"}
         with mock.patch("utils.dependency_check.install_package", return_value=False):
-            installed, failed = check_and_install_dependencies(auto_install=True, package_map=pkg_map)
+            installed, failed = check_and_install_dependencies(
+                auto_install=True, package_map=pkg_map
+            )
         assert installed == []
         assert failed == ["fake-pkg"]

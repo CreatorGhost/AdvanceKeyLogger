@@ -15,6 +15,7 @@ Usage::
     len(secret)              # 7
     bool(secret)             # True
 """
+
 from __future__ import annotations
 
 

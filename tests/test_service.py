@@ -1,4 +1,5 @@
 """Tests for service templates."""
+
 from __future__ import annotations
 
 from service.linux_systemd import _render_unit

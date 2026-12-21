@@ -1,8 +1,9 @@
 """Authentication helpers for E2E server."""
+
 from __future__ import annotations
 
 import hmac
-from typing import Iterable
+from collections.abc import Iterable
 
 from fastapi import Request
 

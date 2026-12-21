@@ -1,10 +1,12 @@
 """Storage helpers for decrypted payloads."""
+
 from __future__ import annotations
 
+import contextlib
 import os
 import stat as stat_module
 import time
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -32,10 +34,8 @@ def store_payload(payload: bytes, config: dict[str, Any]) -> Path:
     filepath = base_dir / filename
     filepath.write_bytes(payload)
 
-    try:
+    with contextlib.suppress(OSError):
         os.chmod(filepath, 0o600)
-    except OSError:
-        pass
 
     # Throttle cleanup to avoid O(n) filesystem scan on every request
     global _last_cleanup_ts

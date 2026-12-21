@@ -104,8 +104,15 @@ class CheckpointManager:
                    (batch_id, state, record_ids, total_count, total_bytes,
                     content_digest, created_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                (batch_id, CheckpointState.CREATED.value, ids_json,
-                 len(record_ids), total_bytes, content_digest, now),
+                (
+                    batch_id,
+                    CheckpointState.CREATED.value,
+                    ids_json,
+                    len(record_ids),
+                    total_bytes,
+                    content_digest,
+                    now,
+                ),
             )
             self._conn.commit()
 
@@ -184,21 +191,26 @@ class CheckpointManager:
             # Only return IDs that weren't synced yet
             remaining = [rid for rid in record_ids if rid not in synced_ids]
             if remaining:
-                recovered.append({
-                    "batch_id": row["batch_id"],
-                    "record_ids": remaining,
-                    "state": row["state"],
-                })
+                recovered.append(
+                    {
+                        "batch_id": row["batch_id"],
+                        "record_ids": remaining,
+                        "state": row["state"],
+                    }
+                )
 
         if recovered:
             logger.info("Recovered %d incomplete checkpoints from previous run", len(recovered))
             # Mark them as FAILED so the ledger can re-queue
             with self._lock:
                 self._conn.execute(
-                    "UPDATE sync_checkpoints SET state = ?, error = ? "
-                    "WHERE state IN (?, ?)",
-                    (CheckpointState.FAILED.value, "recovered_after_crash",
-                     CheckpointState.CREATED.value, CheckpointState.SENDING.value),
+                    "UPDATE sync_checkpoints SET state = ?, error = ? WHERE state IN (?, ?)",
+                    (
+                        CheckpointState.FAILED.value,
+                        "recovered_after_crash",
+                        CheckpointState.CREATED.value,
+                        CheckpointState.SENDING.value,
+                    ),
                 )
                 self._conn.commit()
 
@@ -216,7 +228,8 @@ class CheckpointManager:
             "synced": self._current_synced,
             "percent": (
                 round(self._current_synced / self._current_total * 100, 1)
-                if self._current_total > 0 else 0.0
+                if self._current_total > 0
+                else 0.0
             ),
             "active": self._current_batch_id is not None,
         }

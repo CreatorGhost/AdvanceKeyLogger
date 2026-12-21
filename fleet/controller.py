@@ -4,20 +4,20 @@ Fleet controller implementation with persistence and advanced features.
 
 from __future__ import annotations
 
-import logging
 import asyncio
+import contextlib
+import logging
 import time
-from typing import Dict, Any, Optional, List, Tuple
-from dataclasses import asdict
+from typing import Any
 
 from agent_controller import (
-    Controller,
-    AgentMetadata,
-    Command,
-    CommandStatus,
-    CommandPriority,
     AgentCapabilities,
+    AgentMetadata,
     AgentStatus,
+    Command,
+    CommandPriority,
+    CommandStatus,
+    Controller,
     SecureChannel,
 )
 from storage.fleet_storage import FleetStorage
@@ -30,7 +30,7 @@ class FleetController(Controller):
     Enhanced Controller with SQLite persistence and fleet management integration.
     """
 
-    def __init__(self, config: Dict[str, Any], storage: FleetStorage) -> None:
+    def __init__(self, config: dict[str, Any], storage: FleetStorage) -> None:
         # We don't call super().__init__ immediately because it initializes empty state
         # But we need to call it to set up basic structures
         super().__init__(config)
@@ -159,19 +159,21 @@ class FleetController(Controller):
             agents_data = self.storage.list_agents(limit=5000)
             for data in agents_data:
                 try:
+                    meta = data.get("metadata", {}) or {}
                     metadata = AgentMetadata(
                         agent_id=data["id"],
                         hostname=data.get("hostname", "unknown"),
                         platform=data.get("platform", "unknown"),
                         version=data.get("version", "unknown"),
                         ip_address=data.get("ip_address", "0.0.0.0"),
-                        mac_address=data.get("metadata", {}).get("mac_address", ""),
-                        capabilities=AgentCapabilities(
-                            **data.get("metadata", {}).get("capabilities", {})
-                        ),
+                        mac_address=meta.get("mac_address", ""),
+                        capabilities=AgentCapabilities(**meta.get("capabilities", {})),
                         first_seen=data.get("created_at", time.time()),
                         last_seen=data.get("last_seen_at", time.time()),
                         status=AgentStatus[data.get("status", "OFFLINE").upper()],
+                        tags=set(meta.get("tags", []) or []),
+                        campaign=str(meta.get("campaign", "")),
+                        payload_id=str(meta.get("payload_id", "")),
                     )
                     self.agents[metadata.agent_id] = metadata
                 except Exception as e:
@@ -185,7 +187,9 @@ class FleetController(Controller):
             logger.error(f"Error loading fleet state: {e}")
 
     # Override register_agent to persist
-    async def register_agent(self, metadata: AgentMetadata, transport: Any, public_key: bytes) -> Any:
+    async def register_agent(
+        self, metadata: AgentMetadata, transport: Any, public_key: bytes
+    ) -> Any:
         # Extract enrollment_key from tags if present
         # Convention: enrollment key is stored as a tag with prefix "enrollment_key:"
         enrollment_key = None
@@ -223,17 +227,17 @@ class FleetController(Controller):
                 metadata.agent_id,
                 exc_info=True,
             )
-            try:
+            with contextlib.suppress(Exception):
                 await asyncio.to_thread(
-                    self.storage.update_agent_status, metadata.agent_id, "UNREGISTERED",
+                    self.storage.update_agent_status,
+                    metadata.agent_id,
+                    "UNREGISTERED",
                 )
-            except Exception:
-                pass
             raise
         return channel
 
     # Override handle_heartbeat to persist
-    async def handle_heartbeat(self, agent_id: str, data: Dict[str, Any]) -> None:
+    async def handle_heartbeat(self, agent_id: str, data: dict[str, Any]) -> None:
         await super().handle_heartbeat(agent_id, data)
         # Record in DB — pass the actual status from the in-memory agent
         # to avoid hardcoding "online" and eliminate the redundant second DB write
@@ -246,10 +250,10 @@ class FleetController(Controller):
         self,
         agent_id: str,
         action: str,
-        parameters: Dict[str, Any],
+        parameters: dict[str, Any],
         priority: CommandPriority = CommandPriority.NORMAL,
         timeout: float = 300.0,
-    ) -> Optional[str]:
+    ) -> str | None:
         command_id = super().send_command(agent_id, action, parameters, priority, timeout)
         if command_id:
             self.storage.create_command(
@@ -259,7 +263,7 @@ class FleetController(Controller):
 
     # Override handle_command_response to persist
     async def handle_command_response(
-        self, agent_id: str, command_id: str, result: Dict[str, Any]
+        self, agent_id: str, command_id: str, result: dict[str, Any]
     ) -> None:
         await super().handle_command_response(agent_id, command_id, result)
 
@@ -275,10 +279,10 @@ class FleetController(Controller):
         self,
         agent_id: str,
         action: str,
-        parameters: Dict[str, Any],
+        parameters: dict[str, Any],
         priority: CommandPriority = CommandPriority.NORMAL,
         timeout: float = 300.0,
-    ) -> Optional[str]:
+    ) -> str | None:
         """Async version of send_command.
 
         Offloads the blocking storage.create_command() call to a thread so the
@@ -292,7 +296,11 @@ class FleetController(Controller):
         if command_id:
             await asyncio.to_thread(
                 self.storage.create_command,
-                command_id, agent_id, action, parameters, priority.name.lower(),
+                command_id,
+                agent_id,
+                action,
+                parameters,
+                priority.name.lower(),
             )
         return command_id
 
@@ -300,10 +308,10 @@ class FleetController(Controller):
         self,
         agent_id: str,
         action: str,
-        parameters: Dict[str, Any],
+        parameters: dict[str, Any],
         priority: CommandPriority = CommandPriority.NORMAL,
         timeout: float = 300.0,
-    ) -> Optional[str]:
+    ) -> str | None:
         """Thread-safe command sending from sync context.
 
         Note: Since send_command() now uses put_nowait() internally, it's already

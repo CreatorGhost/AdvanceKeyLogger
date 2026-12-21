@@ -21,11 +21,12 @@ import socket
 import threading
 import time
 from json import JSONDecodeError
-from typing import Any, Dict, Final, Optional
+from typing import Any, Final
 
 import requests
 from requests.adapters import HTTPAdapter
-from requests.exceptions import ConnectionError as RequestsConnectionError, Timeout
+from requests.exceptions import ConnectionError as RequestsConnectionError
+from requests.exceptions import Timeout
 
 from agent_controller import (
     Agent,
@@ -51,10 +52,13 @@ _TOKEN_LOG_PREFIX_LEN: Final[int] = 8
 """Number of characters to show when logging a redacted token."""
 
 # Pre-import system metrics at module level (avoid repeated dynamic import)
+_get_sys_metrics: Any = None
 try:
-    from utils.system_info import get_system_metrics as _get_sys_metrics
+    from utils.system_info import get_system_metrics as _sys_metrics
+
+    _get_sys_metrics = _sys_metrics
 except ImportError:
-    _get_sys_metrics = None
+    pass
 
 
 # ---------------------------------------------------------------------------
@@ -69,7 +73,7 @@ def _truncate(text: str, max_len: int = _MAX_LOG_BODY_CHARS) -> str:
     return text[:max_len] + "…[truncated]"
 
 
-def _redact_token(token: Optional[str]) -> str:
+def _redact_token(token: str | None) -> str:
     """Return a safely-loggable representation of a token."""
     if not token:
         return "<none>"
@@ -117,49 +121,47 @@ class FleetAgent(Agent):
 
     # ----- construction / teardown ----------------------------------------
 
-    def __init__(self, config: Dict[str, Any]) -> None:
+    def __init__(self, config: dict[str, Any]) -> None:
         super().__init__(config)
 
         # --- Token state (guarded by _token_lock) -------------------------
         self._token_lock = threading.Lock()
-        self._access_token: Optional[str] = None
-        self._refresh_token: Optional[str] = None
+        self._access_token: str | None = None
+        self._refresh_token: str | None = None
         self._token_expires_at: float = 0.0  # epoch seconds
-        self.controller_public_key: Optional[str] = None
+        self.controller_public_key: str | None = None
 
         # --- Controller URL ------------------------------------------------
         url: str = self.controller_url or "http://localhost:8080/api/v1/fleet"
         self.controller_url: str = url.rstrip("/")
 
         # --- Security: optional certificate fingerprint pinning -----------
-        self._verify_cert_fingerprint: Optional[str] = config.get(
-            "verify_cert_fingerprint"
-        )
+        self._verify_cert_fingerprint: str | None = config.get("verify_cert_fingerprint")
 
         # --- Shutdown event (thread-safe) ----------------------------------
         self._shutdown_event = threading.Event()
 
         # --- Background task handles (set by start()) ---------------------
-        self._heartbeat_task: Optional[asyncio.Task] = None
-        self._command_listener_task: Optional[asyncio.Task] = None
+        self._heartbeat_task: asyncio.Task | None = None
+        self._command_listener_task: asyncio.Task | None = None
 
     # -- Token accessors (thread-safe) -------------------------------------
 
-    def _get_access_token(self) -> Optional[str]:
+    def _get_access_token(self) -> str | None:
         """Return current access token under lock."""
         with self._token_lock:
             return self._access_token
 
-    def _get_refresh_token(self) -> Optional[str]:
+    def _get_refresh_token(self) -> str | None:
         """Return current refresh token under lock."""
         with self._token_lock:
             return self._refresh_token
 
     def _set_tokens(
         self,
-        access: Optional[str],
-        refresh: Optional[str],
-        expires_in: Optional[float] = None,
+        access: str | None,
+        refresh: str | None,
+        expires_in: float | None = None,
     ) -> None:
         """Atomically update both tokens and the expiry timestamp."""
         with self._token_lock:
@@ -194,9 +196,7 @@ class FleetAgent(Agent):
         if not success:
             logger.error("Initial registration failed – retrying in background.")
 
-        self._heartbeat_task = asyncio.create_task(
-            self._heartbeat_loop(), name="fleet-heartbeat"
-        )
+        self._heartbeat_task = asyncio.create_task(self._heartbeat_loop(), name="fleet-heartbeat")
         self._command_listener_task = asyncio.create_task(
             self._command_listener(), name="fleet-cmd-listener"
         )
@@ -250,7 +250,7 @@ class FleetAgent(Agent):
 
     async def _request(
         self, method: str, endpoint: str, *, skip_auth: bool = False, **kwargs: Any
-    ) -> Optional[requests.Response]:
+    ) -> requests.Response | None:
         """Perform an HTTP request on the executor (non-blocking).
 
         A new ``requests.Session`` is created and closed per call to avoid
@@ -259,7 +259,7 @@ class FleetAgent(Agent):
         """
         url = f"{self.controller_url}{endpoint}"
 
-        headers: Dict[str, str] = kwargs.pop("headers", {})
+        headers: dict[str, str] = kwargs.pop("headers", {})
         if not skip_auth:
             token = self._get_access_token()
             if token is not None:
@@ -274,9 +274,9 @@ class FleetAgent(Agent):
         sign_requests: bool = self.config.get("sign_requests", False)
         json_body = kwargs.get("json")
         if sign_requests and json_body and self.private_key:
-            body_bytes = json.dumps(
-                json_body, separators=(",", ":"), ensure_ascii=False
-            ).encode("utf-8")
+            body_bytes = json.dumps(json_body, separators=(",", ":"), ensure_ascii=False).encode(
+                "utf-8"
+            )
             signature = self.secure_channel.sign(body_bytes)
             headers["X-Signature"] = base64.b64encode(signature).decode("ascii")
             kwargs.pop("json", None)
@@ -285,24 +285,18 @@ class FleetAgent(Agent):
 
         loop = asyncio.get_running_loop()
 
-        def _do_request() -> Optional[requests.Response]:
+        def _do_request() -> requests.Response | None:
             session = self._make_session()
             try:
                 return session.request(method, url, headers=headers, **kwargs)
             except RequestsConnectionError:
-                logger.error(
-                    "Connection error: %s %s", method, url, exc_info=True
-                )
+                logger.error("Connection error: %s %s", method, url, exc_info=True)
                 return None
             except Timeout:
-                logger.error(
-                    "Request timed out: %s %s", method, url, exc_info=True
-                )
+                logger.error("Request timed out: %s %s", method, url, exc_info=True)
                 return None
             except OSError:
-                logger.error(
-                    "OS-level network error: %s %s", method, url, exc_info=True
-                )
+                logger.error("OS-level network error: %s %s", method, url, exc_info=True)
                 return None
             finally:
                 try:
@@ -322,14 +316,23 @@ class FleetAgent(Agent):
                 None, lambda: socket.gethostbyname(socket.gethostname())
             )
 
-            payload: Dict[str, Any] = {
+            payload_tags: list[str] = []
+            payload_id = str(self.config.get("payload_id", "") or "")
+            if payload_id:
+                payload_tags.append(f"payload:{payload_id}")
+            campaign = str(self.config.get("campaign", "") or "")
+            if campaign:
+                payload_tags.append(f"campaign:{campaign}")
+            extra_tags = self.config.get("tags", [])
+            if isinstance(extra_tags, list):
+                payload_tags.extend(str(t) for t in extra_tags if t)
+
+            payload: dict[str, Any] = {
                 "agent_id": self.agent_id,
                 "hostname": self.hostname,
                 "platform": self.platform,
                 "version": self.version,
-                "public_key": (
-                    self.public_key.decode("utf-8") if self.public_key else ""
-                ),
+                "public_key": (self.public_key.decode("utf-8") if self.public_key else ""),
                 "capabilities": {
                     "keylogging": self.capabilities.keylogging,
                     "screenshots": self.capabilities.screenshots,
@@ -346,13 +349,18 @@ class FleetAgent(Agent):
                     "mac_address": self.mac_address,
                     "ip_address": ip_address,
                 },
+                "tags": payload_tags,
+                "payload_id": payload_id or None,
             }
+            enrollment_key = str(self.config.get("enrollment_key", "") or "")
+            if enrollment_key:
+                payload["enrollment_key"] = enrollment_key
 
             resp = await self._request("POST", "/register", json=payload)
 
             if resp is not None and resp.status_code == 200:
                 try:
-                    data: Dict[str, Any] = resp.json()
+                    data: dict[str, Any] = resp.json()
                 except JSONDecodeError:
                     logger.error(
                         "Registration response is not valid JSON: %s",
@@ -411,28 +419,20 @@ class FleetAgent(Agent):
             status = resp.status_code if resp else "no_response"
             body = _truncate(resp.text) if resp else ""
             logger.error("Registration failed: status=%s body=%s", status, body)
-            audit_logger.error(
-                "REGISTER FAIL agent=%s status=%s", self.agent_id, status
-            )
+            audit_logger.error("REGISTER FAIL agent=%s status=%s", self.agent_id, status)
             return False
 
         except RequestsConnectionError:
             logger.error("Registration connection error", exc_info=True)
-            audit_logger.error(
-                "REGISTER FAIL agent=%s reason=connection_error", self.agent_id
-            )
+            audit_logger.error("REGISTER FAIL agent=%s reason=connection_error", self.agent_id)
             return False
         except Timeout:
             logger.error("Registration timed out", exc_info=True)
-            audit_logger.error(
-                "REGISTER FAIL agent=%s reason=timeout", self.agent_id
-            )
+            audit_logger.error("REGISTER FAIL agent=%s reason=timeout", self.agent_id)
             return False
         except Exception:  # pylint: disable=broad-except
             logger.error("Registration error", exc_info=True)
-            audit_logger.error(
-                "REGISTER FAIL agent=%s reason=unexpected", self.agent_id
-            )
+            audit_logger.error("REGISTER FAIL agent=%s reason=unexpected", self.agent_id)
             return False
 
     async def _refresh_access_token(self) -> bool:
@@ -451,9 +451,7 @@ class FleetAgent(Agent):
                 "agent_id": self.agent_id,
                 "refresh_token": refresh,
             }
-            resp = await self._request(
-                "POST", "/token/refresh", skip_auth=True, json=payload
-            )
+            resp = await self._request("POST", "/token/refresh", skip_auth=True, json=payload)
 
             if resp is not None and resp.status_code == 200:
                 try:
@@ -484,9 +482,7 @@ class FleetAgent(Agent):
 
             status = resp.status_code if resp else "no_response"
             logger.warning("Token refresh failed: status=%s", status)
-            audit_logger.warning(
-                "TOKEN_REFRESH FAIL agent=%s status=%s", self.agent_id, status
-            )
+            audit_logger.warning("TOKEN_REFRESH FAIL agent=%s status=%s", self.agent_id, status)
             return False
 
         except (RequestsConnectionError, Timeout):
@@ -535,10 +531,9 @@ class FleetAgent(Agent):
 
     async def _heartbeat_tick(self) -> None:
         """Execute a single heartbeat cycle (extracted for clean cancellation)."""
-        if not self.registered:
-            if not await self._register():
-                await asyncio.sleep(self.reconnect_interval)
-                return
+        if not self.registered and not await self._register():
+            await asyncio.sleep(self.reconnect_interval)
+            return
 
         # Proactively refresh token if close to expiry
         if self._is_token_expired():
@@ -549,12 +544,10 @@ class FleetAgent(Agent):
 
         self.uptime = time.time() - self.start_time
 
-        metrics = await asyncio.get_running_loop().run_in_executor(
-            None, self._get_system_metrics
-        )
+        metrics = await asyncio.get_running_loop().run_in_executor(None, self._get_system_metrics)
 
         if metrics is not None:
-            metrics_payload: Dict[str, Any] = {
+            metrics_payload: dict[str, Any] = {
                 "cpu": metrics.get("cpu_percent"),
                 "memory": metrics.get("memory_percent"),
                 "memory_mb": metrics.get("memory_mb"),
@@ -564,7 +557,7 @@ class FleetAgent(Agent):
         else:
             metrics_payload = {}
 
-        payload: Dict[str, Any] = {
+        payload: dict[str, Any] = {
             "status": "ONLINE",
             "uptime": self.uptime,
             "metrics": metrics_payload,
@@ -631,34 +624,43 @@ class FleetAgent(Agent):
 
     # ----- Command processing ---------------------------------------------
 
-    async def _process_command(self, cmd_data: Dict[str, Any]) -> None:
+    async def _process_command(self, cmd_data: dict[str, Any]) -> None:
         """Process a single received command and POST the result back."""
-        cmd_id: Optional[str] = cmd_data.get("command_id")
+        cmd_id: str | None = cmd_data.get("command_id")
         action: str = cmd_data.get("action", "")
-        params: Dict[str, Any] = cmd_data.get("parameters", {})
+        params: dict[str, Any] = cmd_data.get("parameters", {})
 
         logger.info("Received command %s: %s", cmd_id, action)
 
         handler = self.command_handlers.get(action) if action else None
         success = False
-        result: Dict[str, Any] = {}
-        error: Optional[str] = None
+        result: dict[str, Any] = {}
+        error: str | None = None
 
         if handler:
             try:
                 loop = asyncio.get_running_loop()
                 result = await loop.run_in_executor(None, handler, params)
-                success = True
-            except Exception:  # pylint: disable=broad-except
-                error = "Command execution failed"
+                if isinstance(result, dict) and result.get("error"):
+                    success = False
+                    error = str(result.get("error"))
+                elif isinstance(result, dict):
+                    success = True
+                else:
+                    result = {"result": result}
+                    success = True
+            except Exception as exc:  # pylint: disable=broad-except
+                error = f"Command execution failed: {exc}"
                 logger.error(
-                    "Command %s (%s) execution failed", cmd_id, action,
+                    "Command %s (%s) execution failed",
+                    cmd_id,
+                    action,
                     exc_info=True,
                 )
         else:
             error = f"Unknown action: {action}"
 
-        resp_payload: Dict[str, Any] = {
+        resp_payload: dict[str, Any] = {
             "result": result,
             "success": success,
             "error": error,
@@ -666,9 +668,7 @@ class FleetAgent(Agent):
 
         max_retries = 3
         for attempt in range(max_retries):
-            resp = await self._request(
-                "POST", f"/commands/{cmd_id}/response", json=resp_payload
-            )
+            resp = await self._request("POST", f"/commands/{cmd_id}/response", json=resp_payload)
             if resp is not None and resp.status_code < 500:
                 break
             if attempt < max_retries - 1:
@@ -689,7 +689,7 @@ class FleetAgent(Agent):
     # ----- System metrics -------------------------------------------------
 
     @staticmethod
-    def _get_system_metrics() -> Optional[Dict[str, Any]]:
+    def _get_system_metrics() -> dict[str, Any] | None:
         """Collect system metrics.
 
         Returns ``None`` on failure instead of fake zeroes so the caller
@@ -697,7 +697,8 @@ class FleetAgent(Agent):
         """
         if _get_sys_metrics is not None:
             try:
-                return _get_sys_metrics()
+                metrics = _get_sys_metrics()
+                return metrics if isinstance(metrics, dict) else None
             except Exception:  # pylint: disable=broad-except
                 logger.warning("System metrics collection failed", exc_info=True)
         return None

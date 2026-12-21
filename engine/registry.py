@@ -1,15 +1,15 @@
 """
 Rule registry with hot-reload support.
 """
+
 from __future__ import annotations
 
 import os
 import time
-from typing import Any
 
 import yaml
 
-from engine.rule_parser import Rule, Trigger, Action
+from engine.rule_parser import Action, Rule, Trigger
 
 
 class RuleRegistry:
@@ -28,7 +28,7 @@ class RuleRegistry:
         if not self.rules_path or not os.path.exists(self.rules_path):
             self._rules = []
             return
-        with open(self.rules_path, "r", encoding="utf-8") as f:
+        with open(self.rules_path, encoding="utf-8") as f:
             data = yaml.safe_load(f) or {}
 
         rules = []

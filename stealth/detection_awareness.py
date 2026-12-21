@@ -16,6 +16,7 @@ Usage::
     level = da.threat_level # ThreatLevel enum
     da.stop()
 """
+
 from __future__ import annotations
 
 import ctypes
@@ -24,11 +25,8 @@ import logging
 import os
 import platform
 import random
-import re
-import struct
 import sys
 import threading
-import time
 from pathlib import Path
 from typing import Any
 
@@ -41,14 +39,16 @@ def _get_platform() -> str:
 
 # ── Threat levels ────────────────────────────────────────────────────
 
+
 class ThreatLevel(enum.IntEnum):
     NONE = 0
-    LOW = 1       # monitoring tool detected
-    MEDIUM = 2    # debugger or security tool
-    HIGH = 3      # active analysis / multi-signal
+    LOW = 1  # monitoring tool detected
+    MEDIUM = 2  # debugger or security tool
+    HIGH = 3  # active analysis / multi-signal
 
 
 # ── Response actions ─────────────────────────────────────────────────
+
 
 class ThreatResponse(str, enum.Enum):
     IGNORE = "ignore"
@@ -62,64 +62,149 @@ class ThreatResponse(str, enum.Enum):
 
 _MONITOR_PROCESSES: dict[str, set[str]] = {
     "darwin": {
-        "activity monitor", "console", "instruments", "dtrace", "fs_usage",
-        "lsof", "tcpdump", "wireshark", "little snitch", "lulu",
-        "blockblock", "knockknock", "oversight", "reikey", "taskexplorer",
-        "netiquette", "processmonitor", "filemon", "dtruss",
+        "activity monitor",
+        "console",
+        "instruments",
+        "dtrace",
+        "fs_usage",
+        "lsof",
+        "tcpdump",
+        "wireshark",
+        "little snitch",
+        "lulu",
+        "blockblock",
+        "knockknock",
+        "oversight",
+        "reikey",
+        "taskexplorer",
+        "netiquette",
+        "processmonitor",
+        "filemon",
+        "dtruss",
     },
     "linux": {
-        "htop", "top", "strace", "ltrace", "tcpdump", "wireshark",
-        "tshark", "auditd", "sysdig", "bpftrace", "perf", "gdb", "lldb",
-        "iotop", "nethogs", "bandwhich", "nmon", "atop", "ftrace",
+        "htop",
+        "top",
+        "strace",
+        "ltrace",
+        "tcpdump",
+        "wireshark",
+        "tshark",
+        "auditd",
+        "sysdig",
+        "bpftrace",
+        "perf",
+        "gdb",
+        "lldb",
+        "iotop",
+        "nethogs",
+        "bandwhich",
+        "nmon",
+        "atop",
+        "ftrace",
         "valgrind",
     },
     "windows": {
-        "taskmgr.exe", "procmon.exe", "procexp.exe", "procexp64.exe",
-        "wireshark.exe", "fiddler.exe", "x64dbg.exe", "x32dbg.exe",
-        "ollydbg.exe", "ida.exe", "ida64.exe", "windbg.exe",
-        "apimonitor.exe", "autoruns.exe", "tcpview.exe", "rammap.exe",
-        "vmmap.exe", "handle.exe", "listdlls.exe",
+        "taskmgr.exe",
+        "procmon.exe",
+        "procexp.exe",
+        "procexp64.exe",
+        "wireshark.exe",
+        "fiddler.exe",
+        "x64dbg.exe",
+        "x32dbg.exe",
+        "ollydbg.exe",
+        "ida.exe",
+        "ida64.exe",
+        "windbg.exe",
+        "apimonitor.exe",
+        "autoruns.exe",
+        "tcpview.exe",
+        "rammap.exe",
+        "vmmap.exe",
+        "handle.exe",
+        "listdlls.exe",
     },
 }
 
 _EDR_AV_PROCESSES: set[str] = {
     # CrowdStrike
-    "falcon-sensor", "csfalconservice", "csagent", "csfalconcontainer",
+    "falcon-sensor",
+    "csfalconservice",
+    "csagent",
+    "csfalconcontainer",
     # SentinelOne
-    "sentinelagent", "sentinelone-agent", "sentinelhelperdaemon",
+    "sentinelagent",
+    "sentinelone-agent",
+    "sentinelhelperdaemon",
     "sentinelstaticengine",
     # Carbon Black
-    "cb", "cbdefense", "cbosxsensorservice", "repmgr", "cbdefensesensor",
+    "cb",
+    "cbdefense",
+    "cbosxsensorservice",
+    "repmgr",
+    "cbdefensesensor",
     # Microsoft Defender
-    "msmpeng.exe", "mssense.exe", "sensecncproxy.exe", "senseir.exe",
+    "msmpeng.exe",
+    "mssense.exe",
+    "sensecncproxy.exe",
+    "senseir.exe",
     "mpcmdrun.exe",
     # Sophos
-    "sophosscand", "sophosantivirus", "sophoswebintelligence",
-    "sophosfileprotection", "sophossps",
+    "sophosscand",
+    "sophosantivirus",
+    "sophoswebintelligence",
+    "sophosfileprotection",
+    "sophossps",
     # Kaspersky
-    "avp.exe", "avpui.exe", "kavtray.exe", "klnagent.exe",
+    "avp.exe",
+    "avpui.exe",
+    "kavtray.exe",
+    "klnagent.exe",
     # ESET
-    "ekrn.exe", "egui.exe", "esets_daemon",
+    "ekrn.exe",
+    "egui.exe",
+    "esets_daemon",
     # Bitdefender
-    "bdagent.exe", "bdservicehost.exe", "bdntwrk.exe", "vsserv.exe",
+    "bdagent.exe",
+    "bdservicehost.exe",
+    "bdntwrk.exe",
+    "vsserv.exe",
     # Malwarebytes
-    "mbam.exe", "mbamservice.exe", "rtprotectionsvc.exe",
+    "mbam.exe",
+    "mbamservice.exe",
+    "rtprotectionsvc.exe",
     # McAfee
-    "mcafeeframework", "mfemactl", "mfetp", "mcshield.exe",
+    "mcafeeframework",
+    "mfemactl",
+    "mfetp",
+    "mcshield.exe",
     # Trend Micro
-    "ds_agent", "coreserviceshell", "ntrtscan.exe", "pccntmon.exe",
+    "ds_agent",
+    "coreserviceshell",
+    "ntrtscan.exe",
+    "pccntmon.exe",
     # Norton / Symantec
-    "ccsvchst.exe", "nortonsecurity.exe", "symcorpui.exe", "smc.exe",
+    "ccsvchst.exe",
+    "nortonsecurity.exe",
+    "symcorpui.exe",
+    "smc.exe",
     # Palo Alto Cortex XDR
-    "traps_agent", "cyserver.exe",
+    "traps_agent",
+    "cyserver.exe",
     # Cylance
-    "cylancesvc.exe", "cylanceui.exe",
+    "cylancesvc.exe",
+    "cylanceui.exe",
     # F-Secure
-    "fshoster.exe", "fsav.exe",
+    "fshoster.exe",
+    "fsav.exe",
     # Webroot
-    "wrsa.exe", "wrcoreservice.exe",
+    "wrsa.exe",
+    "wrcoreservice.exe",
     # macOS built-in
-    "xprotect", "mrt", "gatekeeper",
+    "xprotect",
+    "mrt",
+    "gatekeeper",
 }
 
 # ── VM/Sandbox indicators ────────────────────────────────────────────
@@ -134,8 +219,15 @@ _VM_MAC_PREFIXES = {
 }
 
 _VM_PRODUCT_NAMES = {
-    "virtualbox", "vmware", "qemu", "kvm", "xen",
-    "hyper-v", "parallels", "bochs", "virtual machine",
+    "virtualbox",
+    "vmware",
+    "qemu",
+    "kvm",
+    "xen",
+    "hyper-v",
+    "parallels",
+    "bochs",
+    "virtual machine",
 }
 
 
@@ -216,18 +308,24 @@ class DetectionAwareness:
         if monitors:
             detections.extend(f"monitor:{m}" for m in monitors)
             level = max(level, ThreatLevel.LOW)
-            response = max(response, self._monitor_response, key=lambda r: _RESPONSE_SEVERITY.get(r, 0))
+            response = max(
+                response, self._monitor_response, key=lambda r: _RESPONSE_SEVERITY.get(r, 0)
+            )
 
         if security:
             detections.extend(f"security:{s}" for s in security)
             level = max(level, ThreatLevel.MEDIUM)
-            response = max(response, self._security_response, key=lambda r: _RESPONSE_SEVERITY.get(r, 0))
+            response = max(
+                response, self._security_response, key=lambda r: _RESPONSE_SEVERITY.get(r, 0)
+            )
 
         # 2. Check for debuggers
         if self._check_debugger():
             detections.append("debugger:active")
             level = max(level, ThreatLevel.MEDIUM)
-            response = max(response, self._debugger_response, key=lambda r: _RESPONSE_SEVERITY.get(r, 0))
+            response = max(
+                response, self._debugger_response, key=lambda r: _RESPONSE_SEVERITY.get(r, 0)
+            )
 
         # 4. VM detection (if enabled)
         if self._vm_detection and self._check_vm():
@@ -241,7 +339,9 @@ class DetectionAwareness:
             api_hooks_detected = True
             detections.append("api_hooks:detected")
             level = max(level, ThreatLevel.MEDIUM)
-            response = max(response, self._security_response, key=lambda r: _RESPONSE_SEVERITY.get(r, 0))
+            response = max(
+                response, self._security_response, key=lambda r: _RESPONSE_SEVERITY.get(r, 0)
+            )
 
         # Multi-signal escalation
         if len(detections) >= 3:
@@ -302,6 +402,7 @@ class DetectionAwareness:
         monitor_set = _MONITOR_PROCESSES.get(self._platform, set())
         try:
             import psutil
+
             for proc in psutil.process_iter(["name"]):
                 try:
                     name = proc.info.get("name", "") or ""
@@ -335,6 +436,7 @@ class DetectionAwareness:
         # Python 3.12+ sys.monitoring
         try:
             import sys as _sys
+
             if hasattr(_sys, "monitoring"):
                 # DEBUGGER_ID = 0
                 tool = _sys.monitoring.get_tool(0)
@@ -391,9 +493,7 @@ class DetectionAwareness:
             buf_size = ctypes.c_size_t(1024)
             buf = ctypes.create_string_buffer(buf_size.value)
 
-            result = libc.sysctl(
-                mib, 4, buf, ctypes.byref(buf_size), None, 0
-            )
+            result = libc.sysctl(mib, 4, buf, ctypes.byref(buf_size), None, 0)
             if result != 0:
                 return False
 
@@ -451,13 +551,12 @@ class DetectionAwareness:
         """Compare on-disk ntdll.dll function prologues with in-memory versions."""
         try:
             import ctypes
-            from ctypes import wintypes
 
             # Load the in-memory ntdll
             ntdll_mem = ctypes.windll.ntdll  # type: ignore[attr-defined]
 
             # Load a fresh copy directly from disk for comparison
-            system_root = os.environ.get("SystemRoot", r"C:\Windows")
+            system_root = os.environ.get("SYSTEMROOT", r"C:\Windows")
             ntdll_path = os.path.join(system_root, "System32", "ntdll.dll")
             ntdll_disk = ctypes.CDLL(ntdll_path)
 
@@ -467,14 +566,8 @@ class DetectionAwareness:
             for func_name in key_functions:
                 try:
                     # Get function addresses
-                    mem_addr = ctypes.cast(
-                        getattr(ntdll_mem, func_name),
-                        ctypes.c_void_p
-                    ).value
-                    disk_addr = ctypes.cast(
-                        getattr(ntdll_disk, func_name),
-                        ctypes.c_void_p
-                    ).value
+                    mem_addr = ctypes.cast(getattr(ntdll_mem, func_name), ctypes.c_void_p).value
+                    disk_addr = ctypes.cast(getattr(ntdll_disk, func_name), ctypes.c_void_p).value
 
                     if mem_addr is None or disk_addr is None:
                         continue
@@ -484,9 +577,7 @@ class DetectionAwareness:
                     disk_bytes = (ctypes.c_ubyte * compare_bytes).from_address(disk_addr)
 
                     if bytes(mem_bytes) != bytes(disk_bytes):
-                        logger.debug(
-                            "API hook detected: %s prologue mismatch", func_name
-                        )
+                        logger.debug("API hook detected: %s prologue mismatch", func_name)
                         return True
 
                 except (AttributeError, OSError, ValueError):
@@ -508,9 +599,7 @@ class DetectionAwareness:
         # DYLD_INSERT_LIBRARIES — macOS library injection
         dyld_insert = os.environ.get("DYLD_INSERT_LIBRARIES", "")
         if dyld_insert.strip():
-            logger.debug(
-                "API hook indicator: DYLD_INSERT_LIBRARIES=%s", dyld_insert
-            )
+            logger.debug("API hook indicator: DYLD_INSERT_LIBRARIES=%s", dyld_insert)
             return True
 
         return False
@@ -531,11 +620,14 @@ class DetectionAwareness:
 
         # Platform-specific
         plat = self._platform
-        if plat == "linux" and self._check_vm_linux():
-            score += 2
-        elif plat == "darwin" and self._check_vm_macos():
-            score += 2
-        elif plat == "windows" and self._check_vm_windows():
+        if (
+            plat == "linux"
+            and self._check_vm_linux()
+            or plat == "darwin"
+            and self._check_vm_macos()
+            or plat == "windows"
+            and self._check_vm_windows()
+        ):
             score += 2
 
         return score >= 2  # Need at least 2 signals
@@ -545,8 +637,9 @@ class DetectionAwareness:
         """Check network interface MAC prefixes for VM vendors."""
         try:
             import psutil
+
             addrs = psutil.net_if_addrs()
-            for iface, snic_list in addrs.items():
+            for _iface, snic_list in addrs.items():
                 for snic in snic_list:
                     if snic.family is not None and hasattr(snic, "address"):
                         addr = str(snic.address).lower()
@@ -562,6 +655,7 @@ class DetectionAwareness:
         """Heuristic: very low disk/RAM/cores suggest a VM."""
         try:
             import psutil
+
             # RAM < 2 GB
             mem = psutil.virtual_memory()
             if mem.total < 2 * 1024 * 1024 * 1024:
@@ -598,11 +692,16 @@ class DetectionAwareness:
         """Check system_profiler for VM model identifiers."""
         try:
             import subprocess
-            out = subprocess.check_output(
-                ["system_profiler", "SPHardwareDataType"],
-                timeout=5,
-                stderr=subprocess.DEVNULL,
-            ).decode("utf-8", errors="ignore").lower()
+
+            out = (
+                subprocess.check_output(
+                    ["system_profiler", "SPHardwareDataType"],
+                    timeout=5,
+                    stderr=subprocess.DEVNULL,
+                )
+                .decode("utf-8", errors="ignore")
+                .lower()
+            )
             for name in _VM_PRODUCT_NAMES:
                 if name in out:
                     return True
@@ -615,11 +714,16 @@ class DetectionAwareness:
         """WMI query for VM manufacturer strings."""
         try:
             import subprocess
-            out = subprocess.check_output(
-                ["wmic", "computersystem", "get", "manufacturer,model"],
-                timeout=5,
-                stderr=subprocess.DEVNULL,
-            ).decode("utf-8", errors="ignore").lower()
+
+            out = (
+                subprocess.check_output(
+                    ["wmic", "computersystem", "get", "manufacturer,model"],
+                    timeout=5,
+                    stderr=subprocess.DEVNULL,
+                )
+                .decode("utf-8", errors="ignore")
+                .lower()
+            )
             for name in _VM_PRODUCT_NAMES:
                 if name in out:
                     return True

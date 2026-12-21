@@ -1,6 +1,7 @@
 """
 Data models for keystroke biometrics.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -40,12 +41,8 @@ class BiometricsProfile:
             "avg_dwell_ms": self.avg_dwell_ms,
             "avg_flight_ms": self.avg_flight_ms,
             "pressure_variance": self.pressure_variance,
-            "digraph_model": {
-                key: stats.to_dict() for key, stats in self.digraph_model.items()
-            },
-            "trigraph_model": {
-                key: stats.to_dict() for key, stats in self.trigraph_model.items()
-            },
+            "digraph_model": {key: stats.to_dict() for key, stats in self.digraph_model.items()},
+            "trigraph_model": {key: stats.to_dict() for key, stats in self.trigraph_model.items()},
             "rhythm_signature": self.rhythm_signature,
             "fatigue_curve": self.fatigue_curve,
             "error_rate": self.error_rate,

@@ -20,9 +20,10 @@ Usage::
     sanitizer = EnvSanitizer(config)
     sanitizer.apply()
 """
+
 from __future__ import annotations
 
-import ctypes
+import contextlib
 import logging
 import os
 import platform
@@ -80,7 +81,7 @@ class EnvSanitizer:
         for key, value in list(os.environ.items()):
             for prefix in _IDENTIFIABLE_PREFIXES:
                 if key.startswith(prefix):
-                    new_key = _SAFE_PREFIX + key[len(prefix):]
+                    new_key = _SAFE_PREFIX + key[len(prefix) :]
                     renames.append((key, new_key, value))
                     break
 
@@ -102,10 +103,8 @@ class EnvSanitizer:
                     break
 
         for key in to_remove:
-            try:
+            with contextlib.suppress(Exception):
                 del os.environ[key]
-            except Exception:
-                pass
 
     # ── Full sys.argv sanitisation ───────────────────────────────────
 
@@ -196,7 +195,7 @@ def _overwrite_proc_environ(old_data: bytes, new_data: bytes) -> None:
     """Low-level overwrite of /proc/self/environ via /proc/self/mem."""
     try:
         # Find the stack mapping that contains environ
-        with open("/proc/self/maps", "r") as maps_file:
+        with open("/proc/self/maps") as maps_file:
             for line in maps_file:
                 if "[stack]" in line:
                     parts = line.split()[0].split("-")

@@ -1,14 +1,13 @@
 """Tests for capture.audio_capture module."""
+
 from __future__ import annotations
 
 import sys
 import wave
-from pathlib import Path
 from unittest import mock
 
 import numpy as np
 import pytest
-
 
 # We need sounddevice mocked before importing AudioCapture.
 # Create a fake sounddevice module so the import guard passes.
@@ -25,7 +24,6 @@ def _patch_sounddevice(monkeypatch):
 def _get_audio_capture_class():
     """Import AudioCapture with sounddevice already mocked."""
     # Force re-evaluation of the SOUNDDEVICE_AVAILABLE flag
-    import importlib
     import capture.audio_capture as mod
 
     mod.SOUNDDEVICE_AVAILABLE = True
@@ -74,7 +72,9 @@ class TestAudioCaptureInit:
         mod.SOUNDDEVICE_AVAILABLE = False
         try:
             with pytest.raises(ImportError, match="sounddevice"):
-                mod.AudioCapture({"enabled": True}, global_config={"general": {"data_dir": str(tmp_path)}})
+                mod.AudioCapture(
+                    {"enabled": True}, global_config={"general": {"data_dir": str(tmp_path)}}
+                )
         finally:
             mod.SOUNDDEVICE_AVAILABLE = orig
 
@@ -135,7 +135,13 @@ class TestRecordClip:
 
     def test_max_count_enforcement(self, tmp_path):
         cls = _get_audio_capture_class()
-        config = {"enabled": True, "duration": 1, "sample_rate": 8000, "channels": 1, "max_count": 2}
+        config = {
+            "enabled": True,
+            "duration": 1,
+            "sample_rate": 8000,
+            "channels": 1,
+            "max_count": 2,
+        }
         global_config = {"general": {"data_dir": str(tmp_path)}}
         cap = cls(config, global_config=global_config)
 

@@ -2,6 +2,7 @@
 Middleware: MetricsEmitter
 Emits pipeline throughput metrics periodically.
 """
+
 from __future__ import annotations
 
 import logging

@@ -18,6 +18,7 @@ Usage::
     interval = profiler.jittered_interval(30.0)
     profiler.enforce_cpu_ceiling()
 """
+
 from __future__ import annotations
 
 import ctypes
@@ -134,11 +135,12 @@ class ResourceProfiler:
         try:
             if self._process is None:
                 import psutil
+
                 self._process = psutil.Process()
                 # First call returns 0; need interval
                 self._process.cpu_percent(interval=None)
                 return None
 
-            return self._process.cpu_percent(interval=None)
+            return float(self._process.cpu_percent(interval=None))
         except Exception:
             return None

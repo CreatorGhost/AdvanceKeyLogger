@@ -1,0 +1,343 @@
+# Package 13 — End-to-End Test Plan (Attacker Host → Windows Target)
+
+Goal: prove every attack feature works end-to-end with a **real attacker
+machine** (dashboard + listener) and a **real Windows target**, plus fast Linux
+container regression between runs.
+
+Host facts (checked 2026-12-22): Apple Silicon (`arm64`), macOS 27.2.1,
+Docker 29.8.2 (`linux/aarch64`), `limactl` installed, no VMware / VirtualBox /
+UTM / Parallels currently installed.
+
+---
+
+## 1. Choosing the Windows target (decision)
+
+Docker Desktop on macOS **cannot run Windows containers** — it only runs Linux
+containers. A Windows target must be a VM or a cloud/CI Windows machine.
+
+| Option | Cost | Arch | GUI / input | Persistence / reboot | Setup effort | Best for |
+|---|---|---|---|---|---|---|
+| **UTM** (QEMU + Apple Virtualization, free) | Free | Windows 11 **ARM64** | Full interactive desktop | Yes (VM snapshot) | Medium (install Windows) | **Primary local Windows target** |
+| **VMware Fusion** (free personal) | Free | Windows 11 ARM64 | Full desktop, easy shared folders | Yes | Medium | Alternative if UTM has issues |
+| **Parallels** | Paid | Windows 11 ARM64 | Best UX, shared folders | Yes | Low | Alternative if already licensed |
+| **GitHub Actions `windows-latest`** | Free (public) / minutes | Windows x64 | Limited desktop (service session) | Fresh runner each job | Low | **Automated x64 CI smoke** (no VM upkeep) |
+| **Azure / AWS Windows VM** | ~$0.1–0.5/hr | Windows x64 | RDP desktop | Yes | Low | Real x64 testing (DPAPI, Chrome x64, ETW, Recall) |
+| **Physical x64 PC** | — | x64 | Full | Yes | High | Final validation only |
+
+**Decision:**
+1. **Linux containers first** (existing `docker-compose.test.yml` + new
+   operator container) — every change, fast, deterministic.
+2. **UTM + Windows 11 ARM64 Enterprise Evaluation ISO** — primary local Windows
+   target. Full GUI (needed for keylogger, screenshot, clipboard, window,
+   browser harvest, session 0 caveat).
+3. **GitHub Actions `windows-latest`** — repeatable x64 smoke on every push
+   (no GUI-heavy tests there).
+4. **Optional cloud x64 VM** — one-off validation of x64-only paths (Chrome
+   x64 ABE, DPAPI, ETW, process hollowing, Recall).
+
+Notes:
+- Windows 11 ARM64 runs x64 apps under emulation; ARM64-native Python 3.12
+  should be installed for the agent. Some native modules (hollowing, ETW,
+  minifilter) may be x64-only — test those on x64 (CI or cloud VM).
+- Use **Windows 11 Enterprise Evaluation (90 days) ARM64 ISO** from Microsoft
+  Evaluation Center (or UUP dump for 24H2/25H2/26H2). Snapshot the VM after
+  setup so each run starts clean.
+- UTM: `brew install --cask utm`; create VM with **Apple Virtualization**
+  backend (fast), 4 vCPU / 8 GB RAM / 64 GB disk, **Shared Network**.
+  Shared Network gives the guest access to the host at **`192.168.64.1`**
+  (verify in guest: `ping 192.168.64.1`). Disable TPM/Secure Boot requirements
+  during setup if using an eval ISO that lacks them, or let UTM provide them.
+
+---
+
+## 2. Topology
+
+```
+macOS host (Apple Silicon)
+├─ operator container "akl-operator"   (Dockerfile.dashboard, Package 11)
+│    ├─ dashboard :8080  → published 0.0.0.0:8080 (or 127.0.0.1 + VM port-forward)
+│    └─ listener  :8000  → published 0.0.0.0:8000
+├─ Linux victim container (Dockerfile.agent)  ── docker network ──► operator
+├─ UTM Windows 11 ARM64 VM (Shared Network)  ──► http://192.168.64.1:8000 / :8080
+└─ (optional) macOS agent in a sandboxed temp HOME on the host
+```
+
+- Set `PUBLIC_LISTENER_URL=http://192.168.64.1:8000/ingest` and
+  `PUBLIC_DASHBOARD_URL=http://192.168.64.1:8080/api/v1/fleet` on the operator
+  container so payloads generated for the VM point at the reachable host IP.
+- For the Linux container victim, use the compose service names
+  (`http://operator:8000/ingest`, `http://operator:8080/api/v1/fleet`).
+- Allow incoming connections on 8000/8080 in the macOS firewall (or bind to
+  the LAN IP). Keep the operator UI bound to localhost for the browser and use
+  a separate published port for the VM if preferred.
+- TLS optional for the test (HTTP is fine locally); TLS case tested separately
+  with a self-signed cert (`ssl_certfile` / `ssl_keyfile`).
+
+---
+
+## 3. Environment bring-up checklist
+
+### 3.1 Attacker (operator) — Docker
+- `Dockerfile.dashboard` + `docker-compose.yml` (Package 11) build.
+- Named volumes; admin password + JWT secret in `.env`.
+- Health: `GET /api/health` (or `/login`), listener `GET /health`.
+- Test-only overrides: `APP_ENV=test` or `development` for JWT default
+  secret; `fleet.enrollment.required=true` for the enrollment test run.
+
+### 3.2 Linux victim — Docker
+- Extend `docker-compose.test.yml`: `operator` (dashboard + listener in one
+  container, or separate), `victim-agent` (Xvfb + agent), `input-simulator`
+  (`xdotool`, `xclip`), all on an isolated network + a host-published port for
+  test assertions.
+- Agent config generated by `scripts/prepare-docker-test-config.sh`.
+
+### 3.3 Windows 11 ARM64 — UTM
+1. Install UTM; create VM (Apple Virtualization, 4 vCPU, 8 GB, 64 GB, Shared
+   Network); install Windows 11 ARM64 Enterprise Evaluation; create local
+   admin user `tester`; install **Python 3.12 ARM64** (python.org).
+2. `git clone` (or copy) the repo to `C:\akl`; `python -m venv venv`;
+   `venv\Scripts\pip install -e ".[all]"` + `pywin32` (for service/Run key).
+3. `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`; allow PowerShell
+   scripts (`deploy.ps1`).
+4. Browser fixture: install Chrome + Edge (or copy a seeded profile into
+   `%LOCALAPPDATA%\Google\Chrome\User Data\Default` and
+   `%LOCALAPPDATA%\Microsoft\Edge\User Data\Default`), Firefox if testing NSS.
+5. Seed credential fixtures: `%USERPROFILE%\.ssh\id_rsa`, `.aws\credentials`,
+   `.env` with fake tokens, a dummy WiFi profile.
+6. Disable VM detection for most tests (`stealth.detection.vm_detection: false`
+   or `vm_response: ignore`) — test VM detection as its own case.
+7. Snapshot VM as `clean-base`. Before each run: revert snapshot (or run the
+   cleanup script: uninstall service, delete `%APPDATA%\system-helper`, etc.).
+8. Shared folder or HTTP download from the operator to pull
+   `deploy.ps1` / `config.yaml` / bundle.
+
+**Important Windows caveat:** keylogger (`pynput`), screenshots and clipboard
+need an **interactive desktop session**. A Windows Service runs in Session 0
+and may see no input / a blank desktop. For tests, run the agent from the
+logged-in desktop (or Run key / Startup / scheduled task "at logon"). Record
+whether `service install` (Windows service) captures input — if not, that is a
+real bug to fix (Run-key default is already implemented in
+`service/windows_service.py`).
+
+### 3.4 GitHub Actions x64 smoke (optional but recommended)
+- Workflow `.github/workflows/windows-e2e.yml` on `windows-latest`:
+  start operator (dashboard+listener) as background processes, build a payload,
+  run the agent with `--dry-run`/short interval, assert registration +
+  `get_status`, `shell`, `file_upload/download`, `list_dir`, `screenshot`,
+  `harvest`, `self_destruct`; upload logs + DB dump as artifacts.
+- Simulate input with a small PowerShell/C# `SendInput` helper; if the runner
+  session has no interactive desktop, mark keylogger/clipboard as VM-only.
+
+---
+
+## 4. Test cases (the "attacks" matrix)
+
+Mark each: `Linux` / `Win` / `x64-CI` / `macOS`. Each case states setup, action,
+expected result, evidence.
+
+### A. Infrastructure & deployment
+| ID | Case | Steps | Expected |
+|---|---|---|---|
+| A1 | Listener lifecycle | UI/API: generate key → start → `/health` → stop | key shown, health ok, stop closes port |
+| A2 | Enrollment key | Create key, `required: true`; register with / without / revoked key | accepted only with valid key; tag set |
+| A3 | One-click Deploy preset | `/deploy` → preset → Deploy | key auto-generated, listener started, bundle zip downloads, run command works |
+| A4 | Payload artifacts | Build config, script, stub; binary (Linux) | files valid; script embeds config; binary runs |
+| A5 | Deploy on Windows | Run `deploy.ps1` from bundle on VM | agent installs config, connects to listener + fleet, appears in UI |
+| A6 | Deploy on Linux container | Run `deploy.sh` | same |
+| A7 | Persistence + reboot | `service install` (systemd user / launchd / Windows Run key or service), reboot VM | agent reconnects after reboot without manual start |
+| A8 | Auto-install | config `service.auto_install: true`, run once, reboot | service installed once, survives reboot |
+| A9 | Kill date | kill date = past | agent wipes data and exits within ~60 s |
+| A10 | Stub | Run stub script with payload id | fetches `/payload/{id}/config`, starts agent |
+| A11 | Carrier Studio (when landed) | trailer/metadata/lsb embed + verify; launcher on Windows | round-trip sha matches; launcher executes payload |
+
+### B. Capture
+| ID | Case | Steps | Expected |
+|---|---|---|---|
+| B1 | Keyboard | type text in a window | records with keys + `window_title`/`window_app` |
+| B2 | Mouse | move/click | click event; click triggers screenshot |
+| B3 | Screenshot | wait interval / command | image captured, quality respected, EXIF stripped when stealth ≥ high |
+| B4 | Clipboard | copy text | captured within poll interval |
+| B5 | Window | switch apps | titles/app names captured |
+| B6 | Audio | record interval (macOS native / Linux dummy / Windows device) | file captured; skip if no device |
+| B7 | Session recording | `recording_start` → interact → stop → replay in UI | timeline, frames, keystrokes, replay plays |
+| B8 | Adaptive / budget (when wired) | high CPU / budget exceeded | capture throttled, status reflects it |
+
+### C. Transport, crypto, sync
+| ID | Case | Steps | Expected |
+|---|---|---|---|
+| C1 | E2E HTTP | normal send | encrypted envelope; server decrypts → `captures.db`; no plaintext on wire (tcpdump) |
+| C2 | Replay / sequence | replay same envelope; out-of-order sequence | 409; sequence gap logged |
+| C3 | Auth / client allowlist | disallowed sender key; open registration off | 403 |
+| C4 | Rate limit / max payload | exceed | 429 / 413 |
+| C5 | Bad server key | wrong public key | agent logs error, no data leak; offline queue holds |
+| C6 | Offline buffer + sync | stop listener, capture 2 min, start listener | buffered records flush, no loss/dupes |
+| C7 | Failover | primary HTTP down, failover to mock email/websocket | second transport delivers |
+| C8 | Other transports | mock SMTP/FTP/Telegram/WebSocket/DNS/HTTPS-covert | payload reaches mock endpoint |
+| C9 | Compression | zip bundle with attachments | records + files intact |
+
+### D. Fleet control plane (run on Linux **and** Windows)
+| ID | Case | Expected |
+|---|---|---|
+| D1 | Register / heartbeat / JWT refresh | agent online in UI, metrics update, token refresh works |
+| D2 | `ping`, `get_status` | expected responses |
+| D3 | `shell` (`echo hi`; timeout case) | stdout captured; timeout reported |
+| D4 | `list_dir` | entries returned |
+| D5 | `file_upload` / `file_download` | round-trip hash matches; 2 MB cap/truncate flag |
+| D6 | `screenshot` | base64 image returned |
+| D7 | `capture_start` / `capture_stop` | capture toggles live |
+| D8 | `harvest` | items returned and stored |
+| D9 | `apply_profile` / `update_config` | live config change reflected |
+| D10 | `sleep` | collection pauses then resumes |
+| D11 | `restart` | agent restarts and re-registers |
+| D12 | `recording_start` / `recording_stop` | session created/stopped |
+| D13 | `rootkit_install` / `uninstall` | Linux VM (root, kernel headers): module loads/unloads; non-root: graceful error |
+| D14 | `self_destruct` | data wiped, service removed, agent stops, disappears offline |
+| D15 | Bulk command + tags/campaign | queued to selected agents; tags filter works |
+| D16 | Enrollment-required flow | unregistered key rejected; valid key registers |
+
+### E. Harvest
+| ID | Case | Expected |
+|---|---|---|
+| E1 | Browser creds | Chrome/Edge/Firefox seeded logins harvested; DPAPI/Keychain decrypt; Chrome ABE path (when added) |
+| E2 | Keys & tokens | SSH, AWS, GCP, Azure, `.env`, git, GPG found |
+| E3 | Browser data | history, cookies, bookmarks |
+| E4 | WiFi (Windows/macOS/Linux) | saved profile passwords |
+| E5 | Exfil + UI | `harvest_items` populated; `/harvest` filters, redact, export JSON/CSV |
+| E6 | Trigger from UI | `/harvest/trigger` runs command on agent, results appear |
+
+### F. Stealth
+| ID | Case | Expected |
+|---|---|---|
+| F1 | Level presets | off/low/medium/high/maximum activate the documented subsystems |
+| F2 | Process masking | process/argv names innocuous |
+| F3 | FS cloak | hidden dirs, timestamps preserved |
+| F4 | Log control | silent console, sanitized messages, ring buffer |
+| F5 | Detection awareness | VM / debugger / security-tool detection triggers configured response (test with `vm_detection` on, then off) |
+| F6 | Memory cloak / env sanitizer | `sys.modules`/`__file__` scrubbed; env sanitized |
+| F7 | Network normalizer | jitter, UA rotation, payload padding |
+| F8 | Crash guard | kill -9 / crash → auto-restart |
+| F9 | Hollowing / ETW (Windows, x64 preferred) | no crash; status shows activated; child process behaves |
+| F10 | Rootkit (Linux VM root) | hidden file prefix / port / self hidden |
+| F11 | Image scrubber (when wired) | screenshot has no EXIF |
+
+### G. C2 covert channels
+| ID | Case | Expected |
+|---|---|---|
+| G1 | DNS tunnel client | beacon reaches mock DNS responder; command in TXT |
+| G2 | HTTPS covert | beacon encoded in headers/cookies/URL; mock `/collect` responds |
+| G3 | Domain fronting | config valid; request goes to `real_host` with front SNI (test with local TLS + hosts file) |
+| G4 | Listener side (when added) | beacons visible in listener UI; command round-trip |
+
+### H. Failure / recovery / ops
+| ID | Case | Expected |
+|---|---|---|
+| H1 | Agent crash → restart | crash guard restarts; fleet shows back online |
+| H2 | Listener restart | agents reconnect; queue drains |
+| H3 | Dashboard restart | state persists (SQLite volumes); agents re-register |
+| H4 | Network loss on Windows VM | queue grows, then flushes |
+| H5 | Disk full / large file | graceful error, no crash |
+| H6 | Auth/CSRF on dashboard | unauthenticated API 401; POST without CSRF 403; login works |
+| H7 | Docker isolation (Package 11) | no files written on host outside volumes; non-root; limits |
+| H8 | Self-destruct end-to-end | files, logs, service, traces gone |
+
+---
+
+## 5. Harness
+
+### 5.1 Layout
+```
+tests/e2e/
+  conftest.py            # operator API client, docker compose helpers, VM helper
+  test_infra.py          # A1–A2, A4, A6, A10
+  test_capture.py        # B1–B7
+  test_transport.py      # C1–C9
+  test_fleet_commands.py # D1–D16
+  test_harvest.py        # E1–E6
+  test_stealth.py        # F1–F11
+  test_failures.py       # H1–H8
+windows/
+  windows_smoke.ps1      # runs on the VM: install, start agent, seed fixtures, run checks
+  simulate_input.ps1     # SendInput / SendKeys helper
+scripts/
+  run-e2e.sh             # orchestrator: docker Linux suite + optional Windows VM run
+  vm-windows-run.sh      # copy bundle to VM (shared folder / scp), run smoke, collect results
+```
+
+### 5.2 Driver design
+- **Operator API client** in Python (`tests/e2e/operator.py`): login (session
+  cookie + CSRF token), call `/api/...` and `/api/dashboard/...`, assert on
+  JSON. This drives the same endpoints the UI uses, so tests cover the UI path.
+- **Linux suite:** `docker compose -f docker-compose.e2e.yml up -d --build`,
+  run pytest against the published operator port, collect logs + DB, `down -v`.
+- **Windows suite:**
+  1. Revert VM snapshot to `clean-base`, start VM, wait for network
+     (`ping 192.168.64.1`).
+  2. Build a Windows payload via the operator API (or `/deploy` one-click).
+  3. Copy `bundle.zip` to the VM shared folder; on the VM run
+     `powershell -ExecutionPolicy Bypass -File windows_smoke.ps1`.
+  4. The script starts the agent in the desktop session, simulates input,
+     runs local checks, and writes `results.json` back to the shared folder.
+  5. From the Mac, assert fleet registration, command results, captures and
+     harvest rows in the operator DB/API.
+  6. Snapshot revert after the run (or run the cleanup/self-destruct case last).
+- **Timeouts:** every wait polls with a deadline (30–120 s); on failure dump
+  agent log, listener log, `docker compose logs`, and a dashboard screenshot
+  (ego-browser) as evidence.
+- **Reports:** `test-reports/<date>/report.md` + `results.json`; include the
+  matrix with pass/fail/skip + evidence paths.
+
+### 5.3 Fixtures
+- Seeded browser profiles (Chrome/Edge/Firefox) with 2–3 fake logins, history,
+  cookies, bookmarks.
+- `~/.ssh/id_rsa`, `.aws/credentials`, `.env`, fake GPG key.
+- A PNG with EXIF for scrubber; a sample JPEG/MP4 carrier for Carrier Studio.
+- Test text for keyboard capture; files (small, >2 MB) for transfer caps.
+- Mock servers for email/FTP/Telegram/WebSocket/DNS/covert endpoints (local
+  Python HTTP/UDP listeners in the test process).
+
+---
+
+## 6. Gotchas to design around
+
+- **Windows Session 0:** service-installed agent may not capture input/screen;
+  test both Run-key/desktop launch and service launch, and treat "service sees
+  no input" as a finding.
+- **VM detection:** default `stealth.detection.vm_detection: true` with
+  `vm_response: ignore` (does not pause by default) — verify; disable in
+  config for non-stealth tests.
+- **Apple Silicon vs x64:** Windows 11 ARM64; x64-only native code (hollowing,
+  ETW, minifilter, Chrome x64 ABE, Recall) needs the x64 CI/cloud runner.
+- **UTM networking:** guest reaches host at `192.168.64.1` on Shared Network;
+  publish ports on `0.0.0.0` or port-forward; macOS firewall may prompt.
+- **Windows Defender / SmartScreen** may quarantine the test binary or block
+  the script — add exclusions for the test folder in the VM snapshot, and test
+  the Defender-blocked case separately.
+- **Time sync / kill date:** VM clock must be correct; kill-date tests use
+  explicit dates.
+- **Rootkit:** needs root + matching kernel headers in a Linux **VM** (not the
+  unprivileged container); keep in a separate privileged test job.
+- **Audio:** needs a device; in containers use a dummy/null device and only
+  assert the pipeline runs.
+- **Chrome ABE:** requires a real Chrome profile and a live browser session for
+  the debugger/COM paths; run on the Windows VM or x64 CI, not in the Linux
+  container.
+
+---
+
+## 7. Execution phases
+
+| Phase | What | Environment | Exit gate |
+|---|---|---|---|
+| 0 | Harness + operator container + Linux compose | Docker | A1–A4, A6, C1–C3, D1–D12, H6 pass |
+| 1 | Windows VM bring-up + deploy smoke | UTM Win11 ARM64 | A5, A7, D1–D6 pass on Windows |
+| 2 | Full command + capture matrix | Linux + Windows | all D, B1–B5 pass on both |
+| 3 | Harvest + stealth + carrier | Windows VM + Linux VM | E1–E6, F1–F8, A11 pass |
+| 4 | Failure/recovery + x64 CI | compose + GH Actions | C6, H1–H8, D13–D14; CI workflow green |
+
+---
+
+## 8. Report template
+
+For each test ID: `status` (PASS/FAIL/SKIP), `environment`, `evidence`
+(log path / API response / screenshot), `notes`. Summary table at top, then
+failures with root cause and fix candidate.

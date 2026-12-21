@@ -166,7 +166,7 @@ class SyncLedger:
                 "SELECT id FROM sync_ledger WHERE capture_id = ?", (capture_id,)
             ).fetchone()
             if row:
-                return row["id"]
+                return int(row["id"])
 
             try:
                 cursor = self._conn.execute(
@@ -174,8 +174,15 @@ class SyncLedger:
                        (capture_id, sync_state, priority, content_hash,
                         max_attempts, sync_seq, created_at)
                        VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                    (capture_id, SyncState.PENDING.value, priority,
-                     content_hash, self._max_attempts, seq, now),
+                    (
+                        capture_id,
+                        SyncState.PENDING.value,
+                        priority,
+                        content_hash,
+                        self._max_attempts,
+                        seq,
+                        now,
+                    ),
                 )
                 self._conn.commit()
                 return cursor.lastrowid  # type: ignore[return-value]
@@ -215,8 +222,15 @@ class SyncLedger:
                            (capture_id, sync_state, priority, content_hash,
                             max_attempts, sync_seq, created_at)
                            VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                        (capture_id, SyncState.PENDING.value, priority,
-                         content_hash, self._max_attempts, seq, now),
+                        (
+                            capture_id,
+                            SyncState.PENDING.value,
+                            priority,
+                            content_hash,
+                            self._max_attempts,
+                            seq,
+                            now,
+                        ),
                     )
                     count += 1
                 self._conn.commit()
@@ -249,7 +263,8 @@ class SyncLedger:
 
         # Order: priority tier ASC (CRITICAL=0 first), then sync_seq ASC
         sql = f"""
-            SELECT sl.*, c.type, c.data, c.file_path, c.file_size, c.timestamp AS capture_ts
+            SELECT sl.*, c.type, c.data, c.file_path, c.file_size,
+                   c.timestamp AS capture_ts, c.agent_id AS agent_id
             FROM sync_ledger sl
             JOIN captures c ON c.id = sl.capture_id
             WHERE (sl.sync_state = ? OR (sl.sync_state = ? AND sl.next_retry_at <= ?))
@@ -288,8 +303,7 @@ class SyncLedger:
         placeholders = ",".join("?" * len(ledger_ids))
         with self._lock:
             self._conn.execute(
-                f"UPDATE sync_ledger SET sync_state = ?, batch_id = ? "
-                f"WHERE id IN ({placeholders})",
+                f"UPDATE sync_ledger SET sync_state = ?, batch_id = ? WHERE id IN ({placeholders})",
                 [SyncState.QUEUED.value, batch_id] + ledger_ids,
             )
             self._conn.commit()
@@ -349,8 +363,7 @@ class SyncLedger:
 
                 # Get capture_ids before updating
                 rows = self._conn.execute(
-                    "SELECT capture_id FROM sync_ledger "
-                    "WHERE batch_id = ? AND sync_state = ?",
+                    "SELECT capture_id FROM sync_ledger WHERE batch_id = ? AND sync_state = ?",
                     (batch_id, SyncState.IN_FLIGHT.value),
                 ).fetchall()
                 capture_ids = [r["capture_id"] for r in rows]
@@ -393,8 +406,7 @@ class SyncLedger:
                     if row["attempt_count"] >= row["max_attempts"]:
                         # Exceeded max retries — mark as DEAD
                         self._conn.execute(
-                            "UPDATE sync_ledger SET sync_state = ?, last_error = ? "
-                            "WHERE id = ?",
+                            "UPDATE sync_ledger SET sync_state = ?, last_error = ? WHERE id = ?",
                             (SyncState.DEAD.value, error, row["id"]),
                         )
                     else:
@@ -462,12 +474,10 @@ class SyncLedger:
                 (SyncState.SYNCED.value,),
             ).fetchone()
 
-        stats: dict[str, int] = {s.value: 0 for s in SyncState}
+        stats: dict[str, Any] = {s.value: 0 for s in SyncState}
         for r in rows:
             stats[r["sync_state"]] = r["cnt"]
-        stats["oldest_unsynced_age"] = (
-            time.time() - oldest[0] if oldest and oldest[0] else 0.0
-        )
+        stats["oldest_unsynced_age"] = time.time() - oldest[0] if oldest and oldest[0] else 0.0
         return stats
 
     # ------------------------------------------------------------------

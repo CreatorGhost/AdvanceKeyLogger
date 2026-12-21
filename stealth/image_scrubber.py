@@ -18,6 +18,7 @@ Usage::
     scrubber.strip_metadata(image)               # in-place PIL Image
     filename = scrubber.generate_filename("png")  # hash-based name
 """
+
 from __future__ import annotations
 
 import hashlib

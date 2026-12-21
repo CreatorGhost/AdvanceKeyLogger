@@ -8,8 +8,10 @@ Backend selection:
   - All other platforms / missing pyobjc → sounddevice backend (default)
   - sounddevice requires ``sounddevice`` and ``numpy`` packages.
 """
+
 from __future__ import annotations
 
+import importlib.util
 import logging
 import threading
 import time
@@ -18,10 +20,9 @@ from pathlib import Path
 from typing import Any
 
 try:
-    import numpy as np
     import sounddevice as sd
 
-    SOUNDDEVICE_AVAILABLE = True
+    SOUNDDEVICE_AVAILABLE = importlib.util.find_spec("numpy") is not None
 except ImportError:  # pragma: no cover
     SOUNDDEVICE_AVAILABLE = False
 
@@ -34,7 +35,7 @@ _logger = logging.getLogger(__name__)
 _USE_NATIVE_MACOS_AUDIO = False
 if get_platform() == "darwin":
     try:
-        from capture.macos_audio_backend import AVFoundationAudioBackend, AVFOUNDATION_AVAILABLE
+        from capture.macos_audio_backend import AVFOUNDATION_AVAILABLE, AVFoundationAudioBackend
 
         if AVFOUNDATION_AVAILABLE:
             _USE_NATIVE_MACOS_AUDIO = True
@@ -68,9 +69,7 @@ class AudioCapture(BaseCapture):
         self._interval = int(config.get("interval", 300))
 
         data_dir = (
-            self.global_config.get("general", {}).get("data_dir")
-            if self.global_config
-            else None
+            self.global_config.get("general", {}).get("data_dir") if self.global_config else None
         )
         self._output_dir = Path(data_dir or "./data") / "audio"
         self._output_dir.mkdir(parents=True, exist_ok=True)
@@ -109,9 +108,7 @@ class AudioCapture(BaseCapture):
         self._stop_event.set()
         thread.join(timeout=self._duration + 5.0)
         if thread.is_alive():
-            self.logger.warning(
-                "Audio capture thread still alive after join; _stop_event was set"
-            )
+            self.logger.warning("Audio capture thread still alive after join; _stop_event was set")
         self._running = False
         self.logger.info("Audio capture stopped")
 

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any, cast
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -18,13 +20,22 @@ from starlette.requests import Request as StarletteRequest
 from starlette.responses import Response as StarletteResponse
 
 from config.settings import Settings
+from dashboard.alerts import AlertBuffer, emit_alert
 from dashboard.auth import auth_router
+from dashboard.routes.agent_api import router as agent_api_router
+from dashboard.routes.alerts_api import router as alerts_api_router
 from dashboard.routes.api import api_router
+from dashboard.routes.carrier_api import router as carrier_api_router
+from dashboard.routes.deploy_api import router as deploy_api_router
 from dashboard.routes.fleet_api import router as fleet_api_router
 from dashboard.routes.fleet_dashboard_api import router as fleet_dashboard_router
 from dashboard.routes.fleet_ui import router as fleet_ui_router
+from dashboard.routes.harvest_api import router as harvest_api_router
+from dashboard.routes.listener_api import router as listener_api_router
 from dashboard.routes.pages import pages_router
+from dashboard.routes.payload_api import router as payload_api_router
 from dashboard.routes.session_api import session_api_router
+from dashboard.routes.settings_api import router as settings_api_router
 from dashboard.routes.websocket import set_storage_references, ws_router
 
 logger = logging.getLogger(__name__)
@@ -49,6 +60,9 @@ async def lifespan(app: FastAPI):
         if hasattr(settings, "as_dict")
         else (settings._config if hasattr(settings, "_config") else {})
     )
+    app.state.alert_buffer = AlertBuffer()
+    app.state.event_loop = asyncio.get_running_loop()
+    app.state._listener_was_running = False
 
     # Initialize SQLiteStorage for captures (used by WebSocket handlers)
     sqlite_storage = None
@@ -61,6 +75,44 @@ async def lifespan(app: FastAPI):
         logger.info("SQLite storage initialized: %s", sqlite_path)
     except Exception as e:
         logger.warning("Failed to initialize SQLite storage: %s", e)
+
+    # Listener manager (controls the E2E ingest server subprocess)
+    listener_manager = None
+    try:
+        from server.manager import ListenerManager
+
+        listener_manager = ListenerManager(
+            app.state.config,
+            data_dir=str(settings.get("general.data_dir", "data")),
+        )
+        app.state.listener_manager = listener_manager
+        logger.info("Listener manager initialized")
+    except Exception as e:
+        logger.warning("Failed to initialize listener manager: %s", e)
+        app.state.listener_manager = None
+
+    listener_monitor_task = None
+    if listener_manager is not None:
+
+        async def _monitor_listener() -> None:
+            while True:
+                await asyncio.sleep(10)
+                try:
+                    st = await asyncio.to_thread(listener_manager.status)
+                except Exception:
+                    continue
+                running = bool(st.get("running"))
+                was_running = bool(getattr(app.state, "_listener_was_running", False))
+                if was_running and not running:
+                    emit_alert(
+                        app.state,
+                        "listener_stopped",
+                        "Listener stopped or health check failed",
+                        level="warning",
+                    )
+                app.state._listener_was_running = running
+
+        listener_monitor_task = asyncio.create_task(_monitor_listener())
 
     # Initialize SessionStore and SessionRecorder for session recordings
     session_store = None
@@ -92,6 +144,7 @@ async def lifespan(app: FastAPI):
     # Initialize fleet controller if enabled
     fleet_storage = None  # Track for cleanup on failure
     controller = None  # Pre-initialize to avoid UnboundLocalError
+    app.state.fleet_storage = None
     if settings.get("fleet.enabled"):
         try:
             from fleet.auth import FleetAuth
@@ -128,6 +181,11 @@ async def lifespan(app: FastAPI):
             controller_config.update(settings.get("fleet.auth", {}))
 
             controller = FleetController(controller_config, fleet_storage)
+
+            def _alert_callback(spec: dict[str, Any]) -> None:
+                emit_alert(app.state, **spec)
+
+            controller.alert_callback = _alert_callback
             await controller.start()
 
             app.state.fleet_storage = fleet_storage
@@ -174,14 +232,47 @@ async def lifespan(app: FastAPI):
         if sqlite_storage:
             set_storage_references(storage=sqlite_storage)
 
+    # Always provide FleetStorage for payload manifests / enrollment keys
+    if getattr(app.state, "fleet_storage", None) is None:
+        try:
+            from storage.fleet_storage import FleetStorage
+
+            fallback_storage = FleetStorage(settings.get("fleet.database_path", "./data/fleet.db"))
+            app.state.fleet_storage = fallback_storage
+            fleet_storage = fallback_storage
+            logger.info("Fleet storage initialized (fleet controller disabled)")
+        except Exception as e:
+            logger.warning("Failed to initialize fleet storage: %s", e)
+
+    if getattr(app.state, "fleet_storage", None) is not None:
+        try:
+            seed_keys = settings.get("fleet.enrollment.keys", []) or []
+            if seed_keys:
+                app.state.fleet_storage.seed_enrollment_keys(seed_keys)
+        except Exception as e:
+            logger.debug("Failed to seed enrollment keys: %s", e)
+
     yield
 
     # Shutdown
+    if listener_monitor_task is not None:
+        listener_monitor_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await listener_monitor_task
+    if hasattr(app.state, "listener_manager") and app.state.listener_manager:
+        try:
+            await asyncio.to_thread(app.state.listener_manager.stop)
+        except Exception as e:
+            logger.warning("Error stopping listener manager: %s", e)
+
     if hasattr(app.state, "fleet_controller") and app.state.fleet_controller:
         await app.state.fleet_controller.stop()
-        if hasattr(app.state, "fleet_storage"):
-            app.state.fleet_storage.close()
         logger.info("Fleet controller stopped")
+
+    fleet_storage_obj = getattr(app.state, "fleet_storage", None)
+    if fleet_storage_obj is not None:
+        with contextlib.suppress(Exception):
+            fleet_storage_obj.close()
 
     # Stop session recorder (ensures any active session is finalized)
     if session_recorder:
@@ -230,7 +321,7 @@ def create_app(secret_key: str = _INSECURE_DEFAULT) -> FastAPI:
     # Security headers middleware
     class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         async def dispatch(self, request: StarletteRequest, call_next) -> StarletteResponse:
-            response = await call_next(request)
+            response = cast(StarletteResponse, await call_next(request))
             response.headers["X-Content-Type-Options"] = "nosniff"
             response.headers["X-Frame-Options"] = "DENY"
             response.headers["X-XSS-Protection"] = "1; mode=block"
@@ -267,18 +358,20 @@ def create_app(secret_key: str = _INSECURE_DEFAULT) -> FastAPI:
     app.add_middleware(SessionMiddleware, secret_key=secret_key)
 
     # CSRF protection middleware for state-changing requests
+    from dashboard.auth import generate_csrf_token as _gen_csrf
     from dashboard.auth import validate_csrf_token as _validate_csrf
 
     class CSRFMiddleware(BaseHTTPMiddleware):
-        """Validate CSRF token on POST/PUT/DELETE for non-API/non-auth paths."""
+        """Validate double-submit CSRF token and seed the cookie if absent."""
 
         async def dispatch(self, request: StarletteRequest, call_next) -> StarletteResponse:
+            csrf_cookie = request.cookies.get("csrf_token")
             if request.method in ("POST", "PUT", "DELETE"):
                 path = request.url.path
-                # Skip CSRF for login (form submits its own token), API endpoints
-                # using Bearer auth, and WebSocket upgrades
+                # Skip CSRF for login/logout forms, fleet agent API, WS upgrades
                 if not (
                     path.startswith("/auth/login")
+                    or path.startswith("/auth/logout")
                     or path.startswith("/api/v1/fleet/")
                     or path.startswith("/ws/")
                 ) and not _validate_csrf(request):
@@ -288,7 +381,16 @@ def create_app(secret_key: str = _INSECURE_DEFAULT) -> FastAPI:
                         {"detail": "CSRF token missing or invalid"},
                         status_code=403,
                     )
-            return await call_next(request)
+            response = cast(StarletteResponse, await call_next(request))
+            if not csrf_cookie and "csrf_token=" not in response.headers.get("set-cookie", ""):
+                response.set_cookie(
+                    "csrf_token",
+                    _gen_csrf(),
+                    httponly=False,
+                    samesite="strict",
+                    secure=request.url.scheme == "https",
+                )
+            return response
 
     app.add_middleware(CSRFMiddleware)
 
@@ -306,6 +408,14 @@ def create_app(secret_key: str = _INSECURE_DEFAULT) -> FastAPI:
     app.include_router(api_router, prefix="/api")
     app.include_router(fleet_api_router, prefix="/api/v1/fleet")
     app.include_router(fleet_dashboard_router, prefix="/api/dashboard/fleet")
+    app.include_router(listener_api_router, prefix="/api/dashboard")
+    app.include_router(payload_api_router, prefix="/api/dashboard")
+    app.include_router(harvest_api_router, prefix="/api/dashboard")
+    app.include_router(alerts_api_router, prefix="/api/dashboard")
+    app.include_router(agent_api_router, prefix="/api/dashboard")
+    app.include_router(settings_api_router, prefix="/api/dashboard")
+    app.include_router(carrier_api_router, prefix="/api/dashboard")
+    app.include_router(deploy_api_router, prefix="/api/dashboard")
     app.include_router(fleet_ui_router)
     app.include_router(session_api_router)
     app.include_router(ws_router)

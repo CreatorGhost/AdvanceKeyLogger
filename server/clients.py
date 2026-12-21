@@ -1,11 +1,13 @@
 """Client allowlist and registration."""
+
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import threading
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable
 
 logger = logging.getLogger(__name__)
 
@@ -21,11 +23,13 @@ class ClientRegistry:
         self._allowed = {key.strip() for key in allowed_keys if key}
         self._allow_open = allow_open
         self._lock = threading.Lock()
+        self._last_mtime = 0.0
         if self._clients_file:
             self._load_from_file()
 
     def is_allowed(self, key_b64: str) -> bool:
         with self._lock:
+            self._maybe_reload()
             if not self._allowed:
                 return self._allow_open
             return key_b64 in self._allowed
@@ -38,12 +42,26 @@ class ClientRegistry:
 
     def list_keys(self) -> list[str]:
         with self._lock:
+            self._maybe_reload()
             return sorted(self._allowed)
+
+    def _maybe_reload(self) -> None:
+        """Reload from disk if the clients file changed (operator edits live)."""
+        if not self._clients_file or not self._clients_file.exists():
+            return
+        try:
+            mtime = self._clients_file.stat().st_mtime
+        except OSError:
+            return
+        if mtime != self._last_mtime:
+            self._allowed.clear()
+            self._load_from_file()
 
     def _load_from_file(self) -> None:
         if not self._clients_file or not self._clients_file.exists():
             return
         try:
+            self._last_mtime = self._clients_file.stat().st_mtime
             data = json.loads(self._clients_file.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError):
             return
@@ -64,3 +82,5 @@ class ClientRegistry:
             json.dumps(payload, ensure_ascii=True, indent=2),
             encoding="utf-8",
         )
+        with contextlib.suppress(OSError):
+            self._last_mtime = self._clients_file.stat().st_mtime

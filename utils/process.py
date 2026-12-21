@@ -17,13 +17,13 @@ Usage:
         do_work()
     # Cleanup happens here
 """
+
 from __future__ import annotations
 
 import atexit
 import logging
 import os
 import signal
-import sys
 import tempfile
 from pathlib import Path
 

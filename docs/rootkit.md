@@ -57,9 +57,9 @@ graph TD
 from rootkit.manager import RootkitManager
 
 mgr = RootkitManager({"enabled": True, "auto_compile": True})
-mgr.install()      # compile + load native module
-mgr.hide_self()    # hide PID, files, ports
-mgr.uninstall()    # unload + cleanup
+mgr.install()  # compile + load native module
+mgr.hide_self()  # hide PID, files, ports
+mgr.uninstall()  # unload + cleanup
 ```
 
 Gracefully degrades: if root is unavailable or compilation fails, continues without kernel hiding.

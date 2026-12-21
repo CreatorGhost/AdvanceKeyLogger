@@ -1,4 +1,5 @@
 """End-to-end encryption utilities."""
+
 from __future__ import annotations
 
 from crypto.envelope import Envelope, HybridEnvelope

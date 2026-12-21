@@ -16,12 +16,14 @@ logs/
 *.db
 
 # Python
+# Root "build" directory is a source package (override global build/ ignore)
+!build/
+!build/**
 __pycache__/
 *.py[cod]
 *$py.class
 *.egg-info/
 dist/
-build/
 .eggs/
 *.egg
 
@@ -68,3 +70,9 @@ secrets.yml
 credentials.*
 config/server_keys.yaml
 config/test_config.generated.yaml
+
+# E2E test artifacts (machine-local)
+tests/e2e/fixtures/
+test-reports/
+.commandcode/
+.impeccable/

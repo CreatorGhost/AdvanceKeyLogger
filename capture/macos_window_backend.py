@@ -7,6 +7,7 @@ Replaces the ``osascript`` subprocess approach with direct API calls:
 
 Falls back gracefully when pyobjc is not installed (see APPKIT_AVAILABLE).
 """
+
 from __future__ import annotations
 
 import logging
@@ -26,8 +27,8 @@ try:
     from Quartz import (
         CGWindowListCopyWindowInfo,
         kCGNullWindowID,
-        kCGWindowListOptionOnScreenOnly,
         kCGWindowListExcludeDesktopElements,
+        kCGWindowListOptionOnScreenOnly,
     )
 
     _QUARTZ_WINDOW_AVAILABLE = True

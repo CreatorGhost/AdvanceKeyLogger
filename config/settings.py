@@ -35,6 +35,7 @@ class Settings:
 
     _instance: Settings | None = None
     _singleton_lock: threading.Lock = threading.Lock()
+    _initialized: bool = False
 
     def __new__(cls, config_path: str | None = None) -> Settings:
         if cls._instance is None:
@@ -208,3 +209,72 @@ class Settings:
                         "Set fleet.auth.jwt_secret to a strong random value (32+ chars). "
                         "For development, set fleet.auth.allow_default_secret to true."
                     )
+
+        harvest_interval = self.get("harvest.interval_seconds")
+        if not isinstance(harvest_interval, (int, float)) or harvest_interval < 1:
+            raise ValueError(f"harvest.interval_seconds must be >= 1, got {harvest_interval}")
+
+        listener_port = self.get("listener.port")
+        if (
+            not isinstance(listener_port, int)
+            or isinstance(listener_port, bool)
+            or not 1 <= listener_port <= 65535
+        ):
+            raise ValueError(f"listener.port must be 1-65535, got {listener_port}")
+
+        c2_method = self.get("c2.method")
+        valid_c2_methods = {"dns", "https_covert", "domain_fronting"}
+        if c2_method not in valid_c2_methods:
+            raise ValueError(f"c2.method must be one of {valid_c2_methods}, got {c2_method}")
+
+        c2_interval = self.get("c2.interval_seconds", 60)
+        if (
+            not isinstance(c2_interval, (int, float))
+            or isinstance(c2_interval, bool)
+            or c2_interval <= 0
+        ):
+            raise ValueError(f"c2.interval_seconds must be > 0, got {c2_interval}")
+
+        c2_jitter = self.get("c2.jitter", 0.2)
+        if (
+            not isinstance(c2_jitter, (int, float))
+            or isinstance(c2_jitter, bool)
+            or not 0 <= c2_jitter <= 1
+        ):
+            raise ValueError(f"c2.jitter must be between 0 and 1, got {c2_jitter}")
+
+        payload_target = self.get("payload.default_target")
+        valid_targets = {"linux", "darwin", "windows"}
+        if payload_target not in valid_targets:
+            raise ValueError(
+                f"payload.default_target must be one of {valid_targets}, got {payload_target}"
+            )
+
+        adaptive_interval = self.get("adaptive.base_interval", 1.0)
+        if (
+            not isinstance(adaptive_interval, (int, float))
+            or isinstance(adaptive_interval, bool)
+            or adaptive_interval <= 0
+        ):
+            raise ValueError(f"adaptive.base_interval must be > 0, got {adaptive_interval}")
+
+        for key in ("cpu_high_threshold", "cpu_critical_threshold", "memory_high_threshold"):
+            value = self.get(f"adaptive.{key}", 0)
+            if (
+                not isinstance(value, (int, float))
+                or isinstance(value, bool)
+                or not 0 <= value <= 100
+            ):
+                raise ValueError(f"adaptive.{key} must be between 0 and 100, got {value}")
+
+        cpu_limit = self.get("resources.cpu_limit", 30)
+        if (
+            not isinstance(cpu_limit, (int, float))
+            or isinstance(cpu_limit, bool)
+            or not 0 <= cpu_limit <= 100
+        ):
+            raise ValueError(f"resources.cpu_limit must be between 0 and 100, got {cpu_limit}")
+        for key in ("memory_limit_mb", "disk_limit_mb"):
+            value = self.get(f"resources.{key}", 1)
+            if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
+                raise ValueError(f"resources.{key} must be > 0, got {value}")

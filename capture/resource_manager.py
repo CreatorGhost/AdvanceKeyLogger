@@ -20,9 +20,10 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, Generator
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -66,9 +67,12 @@ class ResourceManager:
 
     def __init__(self, config: dict[str, Any] | None = None) -> None:
         cfg = (config or {}).get("resources", {})
+        if not isinstance(cfg, dict):
+            cfg = {}
+        self._enabled = bool(cfg.get("enabled", True))
         self._cpu_limit = float(cfg.get("cpu_limit", 30))
-        self._mem_limit = float(cfg.get("memory_limit_mb", 300))
-        self._disk_limit = float(cfg.get("disk_limit_mb", 1000))
+        self._mem_limit = float(cfg.get("memory_limit_mb", cfg.get("memory_limit", 300)))
+        self._disk_limit = float(cfg.get("disk_limit_mb", cfg.get("disk_limit", 1000)))
         self._check_interval = float(cfg.get("check_interval", 5))
         self._data_dir = cfg.get("data_dir", "data")
 
@@ -78,7 +82,9 @@ class ResourceManager:
         self._last_check = 0.0
 
         # Load per-component budgets from config
-        for name, bcfg in cfg.get("budgets", {}).items():
+        for name, bcfg in (cfg.get("budgets", {}) or {}).items():
+            if not isinstance(bcfg, dict):
+                continue
             self._budgets[name] = ResourceBudget(
                 name=name,
                 max_cpu_percent=float(bcfg.get("max_cpu_percent", 50)),
@@ -86,6 +92,89 @@ class ResourceManager:
                 max_disk_mb=float(bcfg.get("max_disk_mb", 500)),
                 priority=int(bcfg.get("priority", 5)),
             )
+
+    @property
+    def enabled(self) -> bool:
+        return self._enabled
+
+    def update_config(self, config: dict[str, Any] | None) -> dict[str, Any]:
+        """Update resource limits/budgets at runtime (flat or full config)."""
+        cfg = config or {}
+        if isinstance(cfg, dict) and isinstance(cfg.get("resources"), dict):
+            cfg = cfg["resources"]
+        if not isinstance(cfg, dict):
+            return self.get_status()
+        if "enabled" in cfg:
+            self._enabled = bool(cfg["enabled"])
+        if "cpu_limit" in cfg:
+            self._cpu_limit = float(cfg["cpu_limit"])
+        if "memory_limit_mb" in cfg:
+            self._mem_limit = float(cfg["memory_limit_mb"])
+        elif "memory_limit" in cfg:
+            self._mem_limit = float(cfg["memory_limit"])
+        if "disk_limit_mb" in cfg:
+            self._disk_limit = float(cfg["disk_limit_mb"])
+        elif "disk_limit" in cfg:
+            self._disk_limit = float(cfg["disk_limit"])
+        if "check_interval" in cfg:
+            self._check_interval = float(cfg["check_interval"])
+        if "data_dir" in cfg and cfg["data_dir"]:
+            self._data_dir = str(cfg["data_dir"])
+        budgets = cfg.get("budgets")
+        if isinstance(budgets, dict):
+            for name, bcfg in budgets.items():
+                if isinstance(bcfg, dict):
+                    self.update_budget(str(name), bcfg)
+        return self.get_status()
+
+    def set_limits(
+        self,
+        cpu_limit: float | None = None,
+        memory_limit_mb: float | None = None,
+        disk_limit_mb: float | None = None,
+        check_interval: float | None = None,
+    ) -> dict[str, Any]:
+        """Set global limits and return the updated status."""
+        if cpu_limit is not None:
+            self._cpu_limit = float(cpu_limit)
+        if memory_limit_mb is not None:
+            self._mem_limit = float(memory_limit_mb)
+        if disk_limit_mb is not None:
+            self._disk_limit = float(disk_limit_mb)
+        if check_interval is not None:
+            self._check_interval = float(check_interval)
+        return self.get_status()
+
+    def update_budget(self, name: str, values: dict[str, Any]) -> ResourceBudget:
+        """Update or register a per-component budget."""
+        existing = self._budgets.get(name)
+        budget = self.register(
+            name,
+            max_cpu_percent=float(
+                values.get(
+                    "max_cpu_percent",
+                    existing.max_cpu_percent if existing else 50,
+                )
+            ),
+            max_memory_mb=float(
+                values.get(
+                    "max_memory_mb",
+                    existing.max_memory_mb if existing else 200,
+                )
+            ),
+            max_disk_mb=float(
+                values.get(
+                    "max_disk_mb",
+                    existing.max_disk_mb if existing else 500,
+                )
+            ),
+            priority=int(values.get("priority", existing.priority if existing else 5)),
+        )
+        if "paused" in values:
+            with self._lock:
+                budget.paused = bool(values["paused"])
+                budget.pause_reason = str(values.get("pause_reason", ""))
+        return budget
 
     # ------------------------------------------------------------------
     # Budget registration
@@ -155,7 +244,8 @@ class ResourceManager:
         with self._lock:
             self._usage = usage
             self._last_check = now
-            self._enforce_budgets(usage)
+            if self._enabled:
+                self._enforce_budgets(usage)
         return usage
 
     def _enforce_budgets(self, usage: ResourceUsage) -> None:
@@ -174,9 +264,7 @@ class ResourceManager:
             return
 
         # Sort by priority descending (highest number = lowest priority = pause first)
-        sorted_budgets = sorted(
-            self._budgets.values(), key=lambda b: -b.priority
-        )
+        sorted_budgets = sorted(self._budgets.values(), key=lambda b: -b.priority)
 
         reasons = []
         if over_cpu:
@@ -194,7 +282,9 @@ class ResourceManager:
                 budget.pause_reason = reason
                 logger.warning(
                     "Pausing '%s' (priority %d): %s",
-                    budget.name, budget.priority, reason,
+                    budget.name,
+                    budget.priority,
+                    reason,
                 )
                 # Only pause one component at a time — re-evaluate next cycle
                 break
@@ -205,6 +295,8 @@ class ResourceManager:
 
     def can_proceed(self, name: str) -> bool:
         """Check if a component is allowed to proceed."""
+        if not self._enabled:
+            return True
         self.refresh()
         with self._lock:
             budget = self._budgets.get(name)
@@ -223,6 +315,9 @@ class ResourceManager:
                     return  # paused
                 take_screenshot(quality=...)
         """
+        if not self._enabled:
+            yield self._budgets.get(name)
+            return
         self.refresh()
         with self._lock:
             b = self._budgets.get(name)
@@ -248,6 +343,9 @@ class ResourceManager:
             }
             budgets_snapshot = {
                 name: {
+                    "max_cpu_percent": b.max_cpu_percent,
+                    "max_memory_mb": b.max_memory_mb,
+                    "max_disk_mb": b.max_disk_mb,
                     "priority": b.priority,
                     "paused": b.paused,
                     "pause_reason": b.pause_reason,
@@ -255,11 +353,13 @@ class ResourceManager:
                 for name, b in self._budgets.items()
             }
         return {
+            "enabled": self._enabled,
             "usage": usage_snapshot,
             "limits": {
                 "cpu_limit": self._cpu_limit,
                 "memory_limit_mb": self._mem_limit,
                 "disk_limit_mb": self._disk_limit,
+                "check_interval": self._check_interval,
             },
             "budgets": budgets_snapshot,
         }

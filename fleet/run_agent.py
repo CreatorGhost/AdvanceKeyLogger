@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import logging
 import platform
 import signal
@@ -102,11 +103,9 @@ async def run_agent(config: dict[str, Any]) -> None:
         shutdown_event.set()
 
     for sig in (signal.SIGINT, signal.SIGTERM):
-        try:
-            loop.add_signal_handler(sig, signal_handler)
-        except NotImplementedError:
+        with contextlib.suppress(NotImplementedError):
             # Windows doesn't support add_signal_handler
-            pass
+            loop.add_signal_handler(sig, signal_handler)
 
     try:
         await agent.start()

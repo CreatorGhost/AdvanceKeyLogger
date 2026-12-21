@@ -1,9 +1,10 @@
 """Tests for the configuration system."""
+
 from __future__ import annotations
 
-import os
-import pytest
 from pathlib import Path
+
+import pytest
 
 from config.settings import Settings
 
@@ -104,3 +105,47 @@ class TestSettings:
         assert Settings._cast_value("42") == 42
         assert Settings._cast_value("3.14") == 3.14
         assert Settings._cast_value("hello") == "hello"
+
+    def test_new_contract_sections_present(self):
+        """Default config includes the Package 0 contract sections."""
+        settings = Settings()
+        assert settings.get("payload_id") == ""
+        assert settings.get("service.auto_install") is False
+        assert settings.get("service.level") == "user"
+        assert settings.get("harvest.enabled") is False
+        assert settings.get("harvest.interval_seconds") == 3600
+        assert settings.get("harvest.exfil") is True
+        assert settings.get("c2.enabled") is False
+        assert settings.get("c2.method") == "dns"
+        assert settings.get("c2.domain_fronting.cdn_provider") == "cloudflare"
+        assert settings.get("fleet.enrollment.required") is False
+        assert settings.get("stealth.hollowing.enabled") is False
+        assert settings.get("stealth.etw.enabled") is False
+        assert settings.get("payload.default_target") == "linux"
+        assert settings.get("listener.port") == 8000
+        assert settings.get("listener.key_store_path") == "./server_data/keys/"
+        assert settings.get("self_destruct.kill_date") == ""
+
+    def test_validation_bad_listener_port(self, tmp_path: Path):
+        bad = tmp_path / "bad.yaml"
+        bad.write_text("listener:\n  port: 70000\n")
+        with pytest.raises(ValueError, match="listener.port"):
+            Settings(str(bad))
+
+    def test_validation_bad_c2_method(self, tmp_path: Path):
+        bad = tmp_path / "bad.yaml"
+        bad.write_text("c2:\n  method: carrier_pigeon\n")
+        with pytest.raises(ValueError, match="c2.method"):
+            Settings(str(bad))
+
+    def test_validation_bad_payload_target(self, tmp_path: Path):
+        bad = tmp_path / "bad.yaml"
+        bad.write_text("payload:\n  default_target: solaris\n")
+        with pytest.raises(ValueError, match="payload.default_target"):
+            Settings(str(bad))
+
+    def test_validation_bad_harvest_interval(self, tmp_path: Path):
+        bad = tmp_path / "bad.yaml"
+        bad.write_text("harvest:\n  interval_seconds: 0\n")
+        with pytest.raises(ValueError, match="harvest.interval_seconds"):
+            Settings(str(bad))

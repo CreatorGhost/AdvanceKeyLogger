@@ -1,6 +1,7 @@
 """
 Ed25519 signing helpers.
 """
+
 from __future__ import annotations
 
 from cryptography.exceptions import InvalidSignature
@@ -11,9 +12,7 @@ def sign_message(private_key: ed25519.Ed25519PrivateKey, message: bytes) -> byte
     return private_key.sign(message)
 
 
-def verify_message(
-    public_key: ed25519.Ed25519PublicKey, message: bytes, signature: bytes
-) -> bool:
+def verify_message(public_key: ed25519.Ed25519PublicKey, message: bytes, signature: bytes) -> bool:
     try:
         public_key.verify(signature, message)
         return True

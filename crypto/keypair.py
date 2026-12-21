@@ -1,13 +1,14 @@
 """
 Key pair management for E2E transport.
 """
+
 from __future__ import annotations
 
 import time
 from dataclasses import dataclass
 
-from cryptography.hazmat.primitives.asymmetric import ed25519, x25519
 from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ed25519, x25519
 
 from crypto.key_store import KeyStore
 
@@ -93,9 +94,7 @@ class KeyPairManager:
         )
         self._store.save_bytes(
             self._name("ed25519_public"),
-            signing_public.public_bytes(
-                serialization.Encoding.Raw, serialization.PublicFormat.Raw
-            ),
+            signing_public.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw),
         )
         if regenerated:
             self._store.save_json(

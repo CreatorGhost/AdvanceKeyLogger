@@ -1,0 +1,43 @@
+services:
+  operator:
+    build:
+      context: .
+      dockerfile: Dockerfile.dashboard
+    container_name: akl-operator
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"   # dashboard UI
+      - "127.0.0.1:8000:8000"   # ingest listener (managed inside container)
+    volumes:
+      - akl-data:/data
+      - akl-server-data:/server_data
+      - akl-config:/config
+    environment:
+      APP_ENV: production
+      AKL_ADMIN_PASS: ${AKL_ADMIN_PASS:?set AKL_ADMIN_PASS}
+      AKL_SESSION_SECRET: ${AKL_SESSION_SECRET:-local-session-secret-change-me}
+      SVC_FLEET__AUTH__JWT_SECRET: ${AKL_JWT_SECRET:?set AKL_JWT_SECRET}
+      SVC_FLEET__AUTH__ALLOW_DEFAULT_SECRET: "false"
+      PUBLIC_LISTENER_URL: ${PUBLIC_LISTENER_URL:-http://127.0.0.1:8000/ingest}
+      PUBLIC_DASHBOARD_URL: ${PUBLIC_DASHBOARD_URL:-http://127.0.0.1:8080/api/v1/fleet}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /app/logs
+    mem_limit: 2g
+    cpus: 2
+    pids_limit: 512
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/api/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  akl-data:
+  akl-server-data:
+  akl-config:

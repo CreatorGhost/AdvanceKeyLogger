@@ -2,6 +2,7 @@
 Middleware: Deduplicator
 Drops duplicate events within a configured time window.
 """
+
 from __future__ import annotations
 
 import time

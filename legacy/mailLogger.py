@@ -1,4 +1,3 @@
-
 import json
 import logging
 import mimetypes
@@ -40,9 +39,7 @@ def _load_credentials() -> tuple[str, str, str]:
         recipient = recipient or data.get("recipient", "")
 
     if not email_address:
-        raise ValueError(
-            "Missing 'email': set the EMAIL env var or 'email' in credentials.json"
-        )
+        raise ValueError("Missing 'email': set the EMAIL env var or 'email' in credentials.json")
     if not email_password:
         raise ValueError(
             "Missing 'password': set the PASSWORD env var or 'password' in credentials.json"
@@ -63,7 +60,7 @@ def SendMail(screenshot_dir: str = "./screenshot") -> None:
     msg["From"] = email_address
     msg["To"] = recipient
 
-    msg.set_content('This is a plain text email')
+    msg.set_content("This is a plain text email")
     screenshot_path = Path(screenshot_dir)
     for image_path in sorted(screenshot_path.iterdir()):
         if not image_path.is_file():

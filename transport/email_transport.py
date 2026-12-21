@@ -3,8 +3,10 @@ Email transport using SMTP.
 
 Sends a report as an email with optional attachments.
 """
+
 from __future__ import annotations
 
+import contextlib
 import mimetypes
 import smtplib
 from email.message import EmailMessage
@@ -102,10 +104,8 @@ class EmailTransport(BaseTransport):
             try:
                 self._smtp.quit()
             except Exception:
-                try:
+                with contextlib.suppress(Exception):
                     self._smtp.close()
-                except Exception:
-                    pass
             finally:
                 self._smtp = None
         self._connected = False

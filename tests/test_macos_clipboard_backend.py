@@ -1,4 +1,5 @@
 """Tests for the native macOS NSPasteboard clipboard backend."""
+
 from __future__ import annotations
 
 import sys
@@ -17,6 +18,7 @@ class TestNSPasteboardBackend:
     @pytest.fixture(autouse=True)
     def _skip_if_no_appkit(self):
         from capture.macos_clipboard_backend import APPKIT_AVAILABLE
+
         if not APPKIT_AVAILABLE:
             pytest.skip("pyobjc AppKit not installed")
 
@@ -54,8 +56,12 @@ class TestNSPasteboardBackend:
             # First call is from __init__/start, second is from _run loop
             return call_count[0]
 
-        with patch.object(NSPasteboardBackend, "_current_change_count", side_effect=mock_change_count), \
-             patch.object(NSPasteboardBackend, "_read_string", return_value="hello clipboard"):
+        with (
+            patch.object(
+                NSPasteboardBackend, "_current_change_count", side_effect=mock_change_count
+            ),
+            patch.object(NSPasteboardBackend, "_read_string", return_value="hello clipboard"),
+        ):
             backend = NSPasteboardBackend(on_change, poll_interval=0.05)
             backend.start()
             time.sleep(0.2)  # allow a few poll cycles
@@ -73,8 +79,10 @@ class TestNSPasteboardBackend:
             cc[0] += 1
             return cc[0]
 
-        with patch.object(NSPasteboardBackend, "_current_change_count", side_effect=mock_cc), \
-             patch.object(NSPasteboardBackend, "_read_string", return_value="same"):
+        with (
+            patch.object(NSPasteboardBackend, "_current_change_count", side_effect=mock_cc),
+            patch.object(NSPasteboardBackend, "_read_string", return_value="same"),
+        ):
             backend = NSPasteboardBackend(on_change, poll_interval=0.05)
             backend._last_value = "same"  # already seen this value
             backend.start()
@@ -94,8 +102,10 @@ class TestNSPasteboardBackend:
             cc[0] += 1
             return cc[0]
 
-        with patch.object(NSPasteboardBackend, "_current_change_count", side_effect=mock_cc), \
-             patch.object(NSPasteboardBackend, "_read_string", return_value=None):
+        with (
+            patch.object(NSPasteboardBackend, "_current_change_count", side_effect=mock_cc),
+            patch.object(NSPasteboardBackend, "_read_string", return_value=None),
+        ):
             backend = NSPasteboardBackend(on_change, poll_interval=0.05)
             backend.start()
             time.sleep(0.15)

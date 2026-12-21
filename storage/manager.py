@@ -11,6 +11,7 @@ Usage:
     path = sm.store(b"file contents", "capture_001.png", subdir="screenshots")
     sm.cleanup([str(path)])
 """
+
 from __future__ import annotations
 
 import logging

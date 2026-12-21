@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+
+{% block title %}Carrier Studio{% endblock %}
+{% block page_title %}Carrier Studio{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <div>
+        <div class="eyebrow">Delivery</div>
+        <h1>Carrier Studio</h1>
+        <p>Hide a payload inside an image or video, verify extraction, and generate a matching launcher.</p>
+    </div>
+    <div class="page-head-actions">
+        <a href="/payload" class="btn">Payload Builder</a>
+        <a href="/listener" class="btn">Listener</a>
+    </div>
+</div>
+
+<div class="payload-layout">
+    <div>
+        <!-- 1. Carrier -->
+        <div class="card">
+            <div class="card-header">
+                <h2 class="card-title">1 · Carrier</h2>
+                <span class="badge" id="carrierTypeBadge">No file</span>
+            </div>
+            <div class="form-field">
+                <label class="form-label">Image or video carrier</label>
+                <input type="file" class="form-input" id="carrierFile" accept="image/*,video/*,.png,.jpg,.jpeg,.bmp,.mp4,.mov,.m4v">
+            </div>
+            <div id="carrierCapacity" class="settings-group" style="margin-top:12px">
+                <div class="empty-state-sm">Choose a carrier to see dimensions and capacity per mode.</div>
+            </div>
+        </div>
+
+        <!-- 2. Payload -->
+        <div class="card">
+            <div class="card-header">
+                <h2 class="card-title">2 · Payload</h2>
+            </div>
+            <div class="form-field">
+                <label class="form-label">Select built payload</label>
+                <select class="form-select" id="carrierPayloadSelect">
+                    <option value="">No payload selected</option>
+                </select>
+            </div>
+            <div class="form-field">
+                <label class="form-label">Or upload payload file</label>
+                <input type="file" class="form-input" id="carrierPayloadFile">
+            </div>
+            <div class="form-field">
+                <label class="form-label">Passphrase (optional)</label>
+                <input type="password" class="form-input" id="carrierPassphrase" placeholder="Encryption passphrase" autocomplete="new-password">
+            </div>
+        </div>
+
+        <!-- 3. Mode -->
+        <div class="card">
+            <div class="card-header">
+                <h2 class="card-title">3 · Embedding Mode</h2>
+            </div>
+            <div class="check-grid">
+                <label class="check-row"><input type="radio" name="carrierMode" value="trailer" checked> Trailer (unlimited, append)</label>
+                <label class="check-row"><input type="radio" name="carrierMode" value="metadata"> Metadata (PNG/JPEG/MP4 chunks)</label>
+                <label class="check-row"><input type="radio" name="carrierMode" value="lsb"> LSB pixels (PNG/BMP)</label>
+                <label class="check-row"><input type="radio" name="carrierMode" value="polyglot"> Polyglot (image + archive)</label>
+            </div>
+            <div class="warning-list" style="display:flex;margin-top:12px">
+                <div class="warning-item">Send the carrier as a file / download link — messaging apps recompress images and strip metadata/LSB data.</div>
+            </div>
+        </div>
+
+        <!-- 4. Launcher -->
+        <div class="card">
+            <div class="card-header">
+                <h2 class="card-title">4 · Launcher</h2>
+            </div>
+            <div class="form-field">
+                <label class="form-label">Launcher type</label>
+                <select class="form-select" id="carrierLauncher">
+                    <option value="ps1">PowerShell (.ps1)</option>
+                    <option value="sh">Shell / Command (.sh)</option>
+                    <option value="cmd">Windows CMD (.cmd)</option>
+                    <option value="none" selected>None</option>
+                </select>
+            </div>
+            <div class="form-hint">The launcher extracts the trailer from a local carrier (or downloads it from the listener via <code>/carrier/{payload_id}</code>) and runs the decrypted payload.</div>
+        </div>
+
+        <div class="card">
+            <button class="btn btn-primary" id="embedCarrierBtn" style="width:100%">5 · Embed &amp; Verify</button>
+            <div id="embedStatus" class="form-hint" style="margin-top:10px"></div>
+        </div>
+    </div>
+
+    <!-- Result + history -->
+    <div>
+        <div class="card" id="carrierResultCard" style="display:none">
+            <div class="card-header">
+                <h2 class="card-title">Result</h2>
+                <span class="badge badge-green" id="carrierVerifyBadge">Verified</span>
+            </div>
+            <div id="carrierResult"></div>
+        </div>
+
+        <div class="card" style="padding:0">
+            <div class="card-header" style="padding:14px 16px;margin-bottom:0;border-bottom:1px solid var(--border)">
+                <h2 class="card-title">Carrier History</h2>
+                <button class="btn btn-sm" id="refreshCarriersBtn">Refresh</button>
+            </div>
+            <div class="table-wrapper">
+                <table class="data-table">
+                    <thead>
+                        <tr><th>Name</th><th>Mode</th><th>Payload</th><th>Created</th><th style="text-align:right">Actions</th></tr>
+                    </thead>
+                    <tbody id="carrierHistoryBody">
+                        <tr><td colspan="5" class="empty-state-sm">Loading carriers...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/carrier.js"></script>
+{% endblock %}

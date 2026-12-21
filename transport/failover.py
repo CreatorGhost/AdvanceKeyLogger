@@ -20,8 +20,10 @@ Usage::
     transport = FailoverTransport(config)
     transport.send(data, metadata)  # tries http -> dns -> email
 """
+
 from __future__ import annotations
 
+import contextlib
 import logging
 import time
 from typing import Any
@@ -67,9 +69,7 @@ class FailoverTransport(BaseTransport):
         """
         self._primary = create_transport_for_method(self._full_config, self._primary_method)
         if self._primary is None:
-            raise ConnectionError(
-                f"Failed to create primary transport: {self._primary_method}"
-            )
+            raise ConnectionError(f"Failed to create primary transport: {self._primary_method}")
         if hasattr(self._primary, "connect"):
             self._primary.connect()
         self._connected = True
@@ -80,21 +80,16 @@ class FailoverTransport(BaseTransport):
             self.connect()
             return True
         except Exception as exc:
-            logger.debug("Primary transport (%s) connect failed: %s",
-                         self._primary_method, exc)
+            logger.debug("Primary transport (%s) connect failed: %s", self._primary_method, exc)
             return False
 
     def disconnect(self) -> None:
         if self._primary:
-            try:
+            with contextlib.suppress(Exception):
                 self._primary.disconnect()
-            except Exception:
-                pass
         for t in self._fallbacks.values():
-            try:
+            with contextlib.suppress(Exception):
                 t.disconnect()
-            except Exception:
-                pass
         self._connected = False
 
     def send(self, data: bytes, metadata: dict[str, Any] | None = None) -> bool:
@@ -102,8 +97,11 @@ class FailoverTransport(BaseTransport):
         # Exponential backoff when entire chain has failed repeatedly
         if self._consecutive_total_failures > 3:
             backoff = min(2 ** min(self._consecutive_total_failures, 6), 60)
-            logger.debug("Backoff %.1fs before retry (consecutive total failures: %d)",
-                         backoff, self._consecutive_total_failures)
+            logger.debug(
+                "Backoff %.1fs before retry (consecutive total failures: %d)",
+                backoff,
+                self._consecutive_total_failures,
+            )
             time.sleep(backoff)
 
         has_fallbacks = self._enabled and bool(self._fallback_methods)
@@ -111,8 +109,11 @@ class FailoverTransport(BaseTransport):
         # Apply primary backoff only when fallbacks are available;
         # otherwise always attempt the primary so data isn't silently dropped.
         now = time.time()
-        if has_fallbacks and self._primary_failed_at != 0 and \
-           (now - self._primary_failed_at) <= self._retry_primary_after:
+        if (
+            has_fallbacks
+            and self._primary_failed_at != 0
+            and (now - self._primary_failed_at) <= self._retry_primary_after
+        ):
             # Primary recently failed and fallbacks exist — skip to fallbacks
             pass
         else:
@@ -122,8 +123,7 @@ class FailoverTransport(BaseTransport):
                 return True
             if has_fallbacks:
                 self._primary_failed_at = now
-            logger.warning("Primary transport (%s) failed, trying fallbacks",
-                           self._primary_method)
+            logger.warning("Primary transport (%s) failed, trying fallbacks", self._primary_method)
 
         # Try fallbacks in order
         if not has_fallbacks:
@@ -140,8 +140,11 @@ class FailoverTransport(BaseTransport):
             logger.debug("Fallback transport (%s) also failed", method)
 
         self._consecutive_total_failures += 1
-        logger.error("All transports failed (primary: %s, fallbacks: %s)",
-                     self._primary_method, self._fallback_methods)
+        logger.error(
+            "All transports failed (primary: %s, fallbacks: %s)",
+            self._primary_method,
+            self._fallback_methods,
+        )
         return False
 
     def _try_send(self, method: str, data: bytes, metadata: dict[str, Any] | None) -> bool:
@@ -164,9 +167,12 @@ class FailoverTransport(BaseTransport):
                     self._fallbacks[method] = transport
 
             # Connect if needed
-            if hasattr(transport, "_connected") and not transport._connected:
-                if hasattr(transport, "connect"):
-                    transport.connect()
+            if (
+                hasattr(transport, "_connected")
+                and not transport._connected
+                and hasattr(transport, "connect")
+            ):
+                transport.connect()
 
             return transport.send(data, metadata)
 
@@ -177,5 +183,5 @@ class FailoverTransport(BaseTransport):
     def preflight(self) -> bool:
         """Health check on primary transport."""
         if self._primary and hasattr(self._primary, "preflight"):
-            return self._primary.preflight()
+            return bool(self._primary.preflight())
         return True
