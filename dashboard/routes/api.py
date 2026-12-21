@@ -27,6 +27,16 @@ def _get_db_path(request: Request) -> Path:
     return Path("data/captures.db")
 
 
+def _get_screenshots_dir(request: Request) -> Path:
+    """Resolve the screenshots directory from the configured data dir."""
+    cfg = getattr(request.app.state, "config", None) or {}
+    if isinstance(cfg, dict):
+        general = cfg.get("general") or {}
+        if isinstance(general, dict) and general.get("data_dir"):
+            return Path(str(general["data_dir"])) / "screenshots"
+    return Path("data/screenshots")
+
+
 try:
     import psutil
 
@@ -247,7 +257,7 @@ async def list_screenshots(
     _require_api_auth(request)
 
     def _list_screenshots_sync() -> dict[str, Any]:
-        screenshot_dir = Path("data/screenshots")
+        screenshot_dir = _get_screenshots_dir(request)
         if not screenshot_dir.exists():
             return {"screenshots": [], "total": 0}
 
@@ -269,7 +279,8 @@ async def list_screenshots(
                 for row in rows:
                     fp, aid = row
                     if fp:
-                        agent_map[Path(str(fp)).name] = str(aid or "")
+                        filename = Path(str(fp).replace("\\", "/")).name
+                        agent_map[filename] = str(aid or "")
             except Exception:
                 logger.debug("Failed to load screenshot agent map", exc_info=True)
             finally:
@@ -313,7 +324,7 @@ async def get_screenshot(request: Request, filename: str) -> Any:
     def _resolve_screenshot_path() -> Path:
         """Resolve and validate the screenshot path (sync filesystem I/O)."""
         # Define the allowed screenshots directory (resolve to absolute path)
-        screenshots_dir = Path("data/screenshots").resolve()
+        screenshots_dir = _get_screenshots_dir(request).resolve()
 
         # Construct the requested path and resolve it
         try:

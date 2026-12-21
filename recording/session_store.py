@@ -278,6 +278,83 @@ class SessionStore:
             rows = self._conn.execute(sql, params).fetchall()
         return [dict(r) for r in rows]
 
+    def import_session(
+        self,
+        session: dict[str, Any],
+        frames: list[dict[str, Any]],
+        events: list[dict[str, Any]],
+    ) -> None:
+        """Insert or replace an uploaded session with frames and events."""
+        session_id = str(session.get("id") or "").strip()
+        if not session_id:
+            raise ValueError("session id is required")
+        started_at = float(session.get("started_at") or time.time())
+        stopped_at = session.get("stopped_at")
+        stopped_val = float(stopped_at) if stopped_at is not None else None
+        duration = float(session.get("duration") or 0)
+        metadata = session.get("metadata", "{}")
+        metadata_str = metadata if isinstance(metadata, str) else json.dumps(metadata or {})
+        tags = session.get("tags", "[]")
+        tags_str = tags if isinstance(tags, str) else json.dumps(tags or [])
+        thumbnail = frames[0].get("file_path") if frames else session.get("thumbnail")
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO sessions "
+                "(id, status, started_at, stopped_at, duration, frame_count, event_count, "
+                "thumbnail, metadata, tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    session_id,
+                    str(session.get("status") or "stopped"),
+                    started_at,
+                    stopped_val,
+                    duration,
+                    len(frames),
+                    len(events),
+                    thumbnail,
+                    metadata_str,
+                    tags_str,
+                ),
+            )
+            self._conn.execute("DELETE FROM session_frames WHERE session_id = ?", (session_id,))
+            self._conn.execute("DELETE FROM session_events WHERE session_id = ?", (session_id,))
+            for frame in frames:
+                self._conn.execute(
+                    "INSERT INTO session_frames (session_id, offset_sec, file_path, file_size, "
+                    "width, height, trigger, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        session_id,
+                        float(frame.get("offset_sec") or 0),
+                        str(frame.get("file_path") or ""),
+                        int(frame.get("file_size") or 0),
+                        int(frame.get("width") or 0),
+                        int(frame.get("height") or 0),
+                        str(frame.get("trigger") or "event"),
+                        float(frame.get("timestamp") or time.time()),
+                    ),
+                )
+            for event in events:
+                data = event.get("data", "")
+                data_str = data if isinstance(data, str) else json.dumps(data)
+                self._conn.execute(
+                    "INSERT INTO session_events "
+                    "(session_id, offset_sec, event_type, data, timestamp) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (
+                        session_id,
+                        float(event.get("offset_sec") or 0),
+                        str(event.get("event_type") or "unknown"),
+                        data_str,
+                        float(event.get("timestamp") or time.time()),
+                    ),
+                )
+            self._conn.commit()
+        logger.info(
+            "Imported session %s (%d frames, %d events)",
+            session_id,
+            len(frames),
+            len(events),
+        )
+
     def get_session(self, session_id: str) -> dict[str, Any] | None:
         """Return a single session by ID."""
         with self._lock:

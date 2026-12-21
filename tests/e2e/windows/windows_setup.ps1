@@ -8,7 +8,7 @@ $PythonUrl = "https://www.python.org/ftp/python/$PythonVersion/python-$PythonVer
 $RepoDir = "C:\akl"
 
 Write-Host "==> Allow local scripts"
-Set-ExecutionPolicy -Scope LocalMachine -ExecutionPolicy RemoteSigned -Force
+try { Set-ExecutionPolicy -Scope LocalMachine -ExecutionPolicy RemoteSigned -Force -ErrorAction Stop } catch { Write-Host "Execution policy unchanged (overridden): $($_.Exception.Message)" }
 
 if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
     Write-Host "==> Downloading Python $PythonVersion (ARM64)"

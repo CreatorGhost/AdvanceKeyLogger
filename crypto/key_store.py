@@ -39,7 +39,8 @@ class KeyStore:
         dir_fd = None
         fd, tmp_path = tempfile.mkstemp(dir=str(self._base_path), prefix=f".{name}_", suffix=".tmp")
         try:
-            os.fchmod(fd, 0o600)
+            with contextlib.suppress(AttributeError, OSError):
+                os.fchmod(fd, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 # fd is now owned by handle; do not close fd separately
                 handle.write(encoded)
@@ -77,7 +78,8 @@ class KeyStore:
         dir_fd = None
         fd, tmp_path = tempfile.mkstemp(dir=str(self._base_path), prefix=f".{name}_", suffix=".tmp")
         try:
-            os.fchmod(fd, 0o600)
+            with contextlib.suppress(AttributeError, OSError):
+                os.fchmod(fd, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 json.dump(data, handle, ensure_ascii=True, indent=2)
                 handle.flush()

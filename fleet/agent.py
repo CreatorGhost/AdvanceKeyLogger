@@ -22,6 +22,7 @@ import threading
 import time
 from json import JSONDecodeError
 from typing import Any, Final
+from urllib.parse import urlparse
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -308,13 +309,36 @@ class FleetAgent(Agent):
 
     # ----- Registration & token refresh -----------------------------------
 
+    def _resolve_local_ip(self) -> str:
+        """Return the local IP used to reach the controller."""
+        try:
+            from utils.system_info import get_system_info
+
+            ip = str(get_system_info().get("local_ip", "")).strip()
+            if ip and ip != "127.0.0.1":
+                return ip
+        except Exception:
+            pass
+        try:
+            parsed = urlparse(self.controller_url)
+            host = parsed.hostname
+            if host:
+                port = parsed.port or (443 if parsed.scheme == "https" else 80)
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                    sock.connect((host, port))
+                    return str(sock.getsockname()[0])
+        except OSError:
+            pass
+        try:
+            return str(socket.gethostbyname(socket.gethostname()))
+        except OSError:
+            return "unknown"
+
     async def _register(self) -> bool:
         """Register with the fleet controller via REST API."""
         try:
             loop = asyncio.get_running_loop()
-            ip_address: str = await loop.run_in_executor(
-                None, lambda: socket.gethostbyname(socket.gethostname())
-            )
+            ip_address: str = await loop.run_in_executor(None, self._resolve_local_ip)
 
             payload_tags: list[str] = []
             payload_id = str(self.config.get("payload_id", "") or "")

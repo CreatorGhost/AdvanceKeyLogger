@@ -85,6 +85,13 @@ class PIDLock:
     @staticmethod
     def _is_process_running(pid: int) -> bool:
         """Check if a process with the given PID is running."""
+        if os.name == "nt":
+            try:
+                import psutil
+
+                return bool(psutil.pid_exists(pid))
+            except ImportError:
+                return False
         try:
             os.kill(pid, 0)
             return True
@@ -92,6 +99,8 @@ class PIDLock:
             return False
         except PermissionError:
             return True
+        except OSError:
+            return False
 
 
 class GracefulShutdown:

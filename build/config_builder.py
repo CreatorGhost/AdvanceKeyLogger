@@ -199,7 +199,17 @@ def build_config(form: dict[str, Any], base_path: str | None = None) -> dict[str
         stealth_form: dict[str, Any] = dict(cast(dict[str, Any], form["stealth"]))
         level = stealth_form.get("level") or form.get("stealth_level")
         normalized = _normalise_stealth(stealth_form)
-        cfg["stealth"] = _deep_merge(cast(dict[str, Any], cfg.get("stealth") or {}), normalized)
+        base_stealth = cast(dict[str, Any], cfg.get("stealth") or {})
+        if level:
+            try:
+                from stealth.core import _LEVEL_PRESETS
+
+                preset = _LEVEL_PRESETS.get(str(level), {})
+                if preset:
+                    base_stealth = _deep_merge(base_stealth, copy.deepcopy(preset))
+            except Exception:
+                pass
+        cfg["stealth"] = _deep_merge(base_stealth, normalized)
         if level:
             level_str = str(level)
             cfg["stealth"]["level"] = level_str
@@ -213,7 +223,17 @@ def build_config(form: dict[str, Any], base_path: str | None = None) -> dict[str
                 cfg.setdefault("rootkit", {})["enabled"] = bool(rootkit_cfg["enabled"])
     elif form.get("stealth_level"):
         level_str = str(form["stealth_level"])
-        cfg.setdefault("stealth", {})["level"] = level_str
+        base_stealth = cast(dict[str, Any], cfg.get("stealth") or {})
+        try:
+            from stealth.core import _LEVEL_PRESETS
+
+            preset = _LEVEL_PRESETS.get(level_str, {})
+            if preset:
+                base_stealth = _deep_merge(base_stealth, copy.deepcopy(preset))
+        except Exception:
+            pass
+        cfg["stealth"] = base_stealth
+        cfg["stealth"]["level"] = level_str
         if level_str != "off":
             cfg["stealth"]["enabled"] = True
 

@@ -127,6 +127,16 @@ _MONITOR_PROCESSES: dict[str, set[str]] = {
     },
 }
 
+_BASELINE_AV_PROCESSES: set[str] = {
+    # Microsoft Defender is present on every current Windows install; treat it
+    # as baseline unless explicitly opted in via ``detect_baseline_av``.
+    "msmpeng.exe",
+    "mssense.exe",
+    "sensecnrproxy.exe",
+    "senseir.exe",
+    "mpcmdrun.exe",
+}
+
 _EDR_AV_PROCESSES: set[str] = {
     # CrowdStrike
     "falcon-sensor",
@@ -250,6 +260,7 @@ class DetectionAwareness:
         self._security_response = ThreatResponse(cfg.get("security_tool_response", "pause"))
         self._vm_detection: bool = bool(cfg.get("vm_detection", True))
         self._vm_response = ThreatResponse(cfg.get("vm_response", "ignore"))
+        self._detect_baseline_av: bool = bool(cfg.get("detect_baseline_av", False))
         self._platform = _get_platform()
 
         self._threat_level = ThreatLevel.NONE
@@ -410,6 +421,8 @@ class DetectionAwareness:
                     if monitor_set and name_lower in monitor_set:
                         monitors.append(name)
                     if name_lower in _EDR_AV_PROCESSES:
+                        if name_lower in _BASELINE_AV_PROCESSES and not self._detect_baseline_av:
+                            continue
                         security.append(name)
                 except (psutil.NoSuchProcess, psutil.AccessDenied):
                     continue

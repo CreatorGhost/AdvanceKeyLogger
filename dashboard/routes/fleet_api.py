@@ -9,6 +9,7 @@ import base64
 import contextlib
 import logging
 import time
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
@@ -188,6 +189,28 @@ class CommandResponseRequest(BaseModel):
     result: dict[str, Any]
     success: bool
     error: str | None = None
+
+
+class SessionFrameUpload(BaseModel):
+    offset_sec: float = 0.0
+    trigger: str = "event"
+    width: int = 0
+    height: int = 0
+    timestamp: float = 0.0
+    content_b64: str = ""
+
+
+class SessionEventUpload(BaseModel):
+    offset_sec: float = 0.0
+    event_type: str = "unknown"
+    data: Any = ""
+    timestamp: float = 0.0
+
+
+class SessionUploadRequest(BaseModel):
+    session: dict[str, Any]
+    frames: list[SessionFrameUpload] = []
+    events: list[SessionEventUpload] = []
 
 
 # Endpoints
@@ -470,6 +493,10 @@ async def command_response(
             and isinstance(items, list)
             and items
         ):
+            storage = getattr(request.app.state, "sqlite_storage", None)
+            if storage is not None:
+                with contextlib.suppress(Exception):
+                    await asyncio.to_thread(storage.insert_harvest, items, agent_id)
             from dashboard.alerts import emit_alert
 
             emit_alert(
@@ -480,3 +507,56 @@ async def command_response(
                 data={"count": len(items)},
             )
     return {"status": "received"}
+
+
+@router.post("/sessions/upload")
+async def upload_session(
+    req: SessionUploadRequest,
+    request: Request,
+    agent_id: str = Depends(verify_agent_token),
+):
+    """Import a completed agent recording session into the dashboard store."""
+    store = getattr(request.app.state, "session_store", None)
+    if store is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Session store unavailable",
+        )
+    session_id = str(req.session.get("id") or "").strip()
+    allowed = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
+    if not session_id or len(session_id) > 128 or any(c not in allowed for c in session_id):
+        raise HTTPException(status_code=400, detail="Invalid session id")
+    frames_dir = getattr(request.app.state, "frames_dir", None)
+    target_dir = Path(frames_dir) if frames_dir else Path("data/sessions/frames")
+
+    def _save() -> int:
+        target_dir.mkdir(parents=True, exist_ok=True)
+        saved_frames: list[dict[str, Any]] = []
+        for idx, frame in enumerate(req.frames):
+            raw = base64.b64decode(frame.content_b64) if frame.content_b64 else b""
+            path = target_dir / f"{session_id}_{idx:04d}.jpg"
+            if raw:
+                path.write_bytes(raw)
+            saved_frames.append(
+                {
+                    "offset_sec": frame.offset_sec,
+                    "file_path": str(path),
+                    "file_size": len(raw),
+                    "width": frame.width,
+                    "height": frame.height,
+                    "trigger": frame.trigger,
+                    "timestamp": frame.timestamp or time.time(),
+                }
+            )
+        events = [event.model_dump() for event in req.events]
+        store.import_session(dict(req.session), saved_frames, events)
+        return len(saved_frames)
+
+    frame_count = await asyncio.to_thread(_save)
+    return {
+        "status": "received",
+        "session_id": session_id,
+        "agent_id": agent_id,
+        "frames": frame_count,
+        "events": len(req.events),
+    }

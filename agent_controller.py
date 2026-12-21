@@ -44,6 +44,12 @@ def _delayed_reexec(delay: float) -> None:
     """Sleep *delay* seconds then replace the current process image."""
     if delay > 0:
         time.sleep(delay)
+    try:
+        from utils.process import PIDLock
+
+        PIDLock().pid_file.unlink(missing_ok=True)
+    except OSError:
+        pass
     os.execv(sys.executable, [sys.executable, *sys.argv])
 
 
@@ -1006,9 +1012,7 @@ class Agent:
 
         # Shared runtime state injected by main.py / FleetAgent callers
         overrides = config.get("runtime_overrides")
-        self.runtime_overrides: dict[str, bool] = (
-            dict(overrides) if isinstance(overrides, dict) else {}
-        )
+        self.runtime_overrides: dict[str, bool] = overrides if isinstance(overrides, dict) else {}
         self.global_config: dict[str, Any] = (
             config.get("global_config") if isinstance(config.get("global_config"), dict) else {}
         ) or {}
@@ -1720,7 +1724,7 @@ class Agent:
             delay = float(params.get("delay", 0) or 0)
         except (TypeError, ValueError):
             delay = 0.0
-        delay = max(0.0, delay)
+        delay = max(1.0, delay)
         self._restart_requested = True
         threading.Thread(
             target=_delayed_reexec,
@@ -1787,11 +1791,17 @@ class Agent:
         sources = params.get("sources")
         if isinstance(sources, list) and sources:
             try:
-                items = scheduler.run_harvest(sources=sources)
+                items = scheduler.run_harvest(sources=sources, force=True)
+            except TypeError:
+                try:
+                    items = scheduler.run_harvest(sources=sources)
+                except TypeError:
+                    items = scheduler.run_harvest()
+        else:
+            try:
+                items = scheduler.run_harvest(force=True)
             except TypeError:
                 items = scheduler.run_harvest()
-        else:
-            items = scheduler.run_harvest()
         return {"items": items}
 
     def _handle_apply_profile(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -1822,7 +1832,9 @@ class Agent:
         db_path = str(rec_cfg.get("database_path", "./data/sessions.db"))
         self._session_store = SessionStore(db_path)
         self.session_recorder = SessionRecorder(
-            {"recording": rec_cfg}, self._session_store, screenshot_capture=None
+            {"recording": rec_cfg},
+            self._session_store,
+            screenshot_capture=self.config.get("screenshot_capture"),
         )
         return self.session_recorder
 
@@ -1844,13 +1856,74 @@ class Agent:
         except Exception as exc:
             return {"session_id": None, "error": str(exc)}
 
+    def _upload_recording_session(self, session_id: str) -> bool:
+        """Upload a completed local recording session to the fleet controller."""
+        recorder = self.session_recorder
+        if recorder is None:
+            return False
+        store = getattr(recorder, "_store", None) or getattr(self, "_session_store", None)
+        if store is None:
+            return False
+        session = store.get_session(session_id)
+        if not session:
+            return False
+        frames: list[dict[str, Any]] = []
+        for frame in store.get_frames(session_id):
+            path = Path(str(frame.get("file_path") or ""))
+            content_b64 = ""
+            with contextlib.suppress(OSError):
+                content_b64 = base64.b64encode(path.read_bytes()).decode("ascii")
+            frames.append(
+                {
+                    "offset_sec": float(frame.get("offset_sec") or 0),
+                    "trigger": str(frame.get("trigger") or "event"),
+                    "width": int(frame.get("width") or 0),
+                    "height": int(frame.get("height") or 0),
+                    "timestamp": float(frame.get("timestamp") or time.time()),
+                    "content_b64": content_b64,
+                }
+            )
+        events = [
+            {
+                "offset_sec": float(event.get("offset_sec") or 0),
+                "event_type": str(event.get("event_type") or "unknown"),
+                "data": event.get("data", ""),
+                "timestamp": float(event.get("timestamp") or time.time()),
+            }
+            for event in store.get_events(session_id)
+        ]
+        controller_url = str(getattr(self, "controller_url", "") or "").rstrip("/")
+        token = ""
+        getter = getattr(self, "_get_access_token", None)
+        if callable(getter):
+            token = getter() or ""
+        if not token:
+            token = str(getattr(self, "_access_token", None) or "")
+        if not controller_url or not token:
+            return False
+        try:
+            response = requests.post(
+                f"{controller_url}/sessions/upload",
+                headers={"Authorization": f"Bearer {token}"},
+                json={"session": session, "frames": frames, "events": events},
+                timeout=15,
+            )
+            return 200 <= response.status_code < 300
+        except Exception:
+            return False
+
     def _handle_recording_stop(self, params: dict[str, Any]) -> dict[str, Any]:
         recorder = self.session_recorder
         if recorder is None or not recorder.is_recording:
             return {"session_id": None, "status": "not_recording"}
         session_id = recorder.session_id
         recorder.stop_session()
-        return {"session_id": session_id, "status": "stopped"}
+        uploaded = False
+        try:
+            uploaded = self._upload_recording_session(session_id)
+        except Exception:
+            uploaded = False
+        return {"session_id": session_id, "status": "stopped", "uploaded": uploaded}
 
     def _get_rootkit_manager(self) -> Any:
         if self.rootkit_manager is not None:

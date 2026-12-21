@@ -70,9 +70,10 @@ def get_window_context(
         if " — " in title:
             app, title = [part.strip() for part in title.split(" — ", 1)]
         elif " - " in title:
-            candidate, rest = [part.strip() for part in title.split(" - ", 1)]
-            if candidate:
-                app, title = candidate, rest
+            # Windows convention is "Window title - App name".
+            candidate, app_part = [part.strip() for part in title.rsplit(" - ", 1)]
+            if candidate and app_part:
+                title, app = candidate, app_part
 
     if (not title or title == "Unknown") and not app:
         return None

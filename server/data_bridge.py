@@ -113,8 +113,10 @@ class DataBridge:
             if payload[:2] == b"\x1f\x8b":
                 payload = gzip.decompress(payload)
 
-            # Extract JSON from ZIP if needed
+            # Extract attachments + JSON from ZIP if needed
             if payload[:4] == b"PK\x03\x04":
+                attachments = self._extract_attachments_from_zip(payload)
+                self._store_attachments(attachments)
                 payload = self._extract_from_zip(payload)
 
             # Parse JSON
@@ -174,6 +176,39 @@ class DataBridge:
                 return b""
         except zipfile.BadZipFile:
             return b""
+
+    def _extract_attachments_from_zip(self, zip_bytes: bytes) -> dict[str, bytes]:
+        """Return non-JSON attachment files from a ZIP payload."""
+        attachments: dict[str, bytes] = {}
+        try:
+            with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+                for name in zf.namelist():
+                    if name.endswith("/") or name == "records.json" or name.endswith(".json"):
+                        continue
+                    safe_name = Path(name).name
+                    if safe_name:
+                        attachments[safe_name] = zf.read(name)
+        except zipfile.BadZipFile:
+            return {}
+        return attachments
+
+    def _store_attachments(self, attachments: dict[str, bytes]) -> None:
+        """Persist screenshot/media attachments next to the captures DB."""
+        if not attachments:
+            return
+        root = self._db_path.parent
+        image_exts = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif"}
+        for name, data in attachments.items():
+            safe_name = Path(name).name
+            if not safe_name or safe_name in {".", ".."}:
+                continue
+            suffix = Path(safe_name).suffix.lower()
+            target_dir = root / ("screenshots" if suffix in image_exts else "attachments")
+            try:
+                target_dir.mkdir(parents=True, exist_ok=True)
+                (target_dir / safe_name).write_bytes(data)
+            except OSError as exc:
+                logger.debug("Failed to store attachment %s: %s", safe_name, exc)
 
     def _insert_records(
         self,

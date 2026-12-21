@@ -272,9 +272,13 @@ class BrowserDataHarvester:
             if not os.path.isdir(base):
                 continue
             for entry in os.listdir(base):
-                db_path = os.path.join(base, entry, db_name)
-                if os.path.isfile(db_path):
-                    found.append((browser, db_path))
+                for db_path in (
+                    os.path.join(base, entry, db_name),
+                    os.path.join(base, entry, "Network", db_name),
+                ):
+                    if os.path.isfile(db_path):
+                        found.append((browser, db_path))
+                        break
         self._chrome_db_cache[db_name] = found
         self._chrome_db_cache_time = now
         return found
