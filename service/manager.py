@@ -21,6 +21,7 @@ class ServiceSpec:
     start_limit_burst: int
     start_limit_interval: int
     display: str
+    startup_mode: str = "auto"
 
 
 class ServiceManager:
@@ -55,19 +56,32 @@ class ServiceManager:
         manager = self._get_manager()
         return manager.status(self._spec)
 
+    def install_user_startup(self) -> str:
+        manager = self._get_manager()
+        fn = getattr(manager, "install_user_startup", None)
+        if fn is not None:
+            return fn(self._spec)
+        return manager.install(self._spec)
+
+    def start_user_startup(self) -> str:
+        manager = self._get_manager()
+        fn = getattr(manager, "start_user_startup", None)
+        if fn is not None:
+            return fn(self._spec)
+        return manager.start(self._spec)
+
     def _build_spec(self) -> ServiceSpec:
         service_cfg = self._config.get("service", {})
         name = str(service_cfg.get("name", "system-helper"))
         description = str(service_cfg.get("description", "System Helper Service"))
-        config_path = service_cfg.get("config_path") or ""
+        config_path = self._config.get("config_path") or service_cfg.get("config_path") or ""
         if not config_path:
-            config_path = os.path.expanduser(
-                str(self._config.get("config_path", "~/.config/system-helper/config.yaml"))
-            )
+            config_path = os.path.expanduser("~/.config/system-helper/config.yaml")
         restart_sec = int(service_cfg.get("restart_sec", 10))
         start_limit_burst = int(service_cfg.get("start_limit_burst", 3))
         start_limit_interval = int(service_cfg.get("start_limit_interval", 60))
         display = str(service_cfg.get("display", ":0"))
+        startup_mode = str(service_cfg.get("startup_mode", "auto")).lower()
         return ServiceSpec(
             name=name,
             description=description,
@@ -76,6 +90,7 @@ class ServiceManager:
             start_limit_burst=start_limit_burst,
             start_limit_interval=start_limit_interval,
             display=display,
+            startup_mode=startup_mode,
         )
 
     def _get_manager(self):

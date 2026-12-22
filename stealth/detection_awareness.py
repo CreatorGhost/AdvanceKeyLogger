@@ -238,6 +238,10 @@ _VM_PRODUCT_NAMES = {
     "parallels",
     "bochs",
     "virtual machine",
+    "edk ii",
+    "ovmf",
+    "apple virtualization",
+    "utm",
 }
 
 
@@ -724,24 +728,40 @@ class DetectionAwareness:
 
     @staticmethod
     def _check_vm_windows() -> bool:
-        """WMI query for VM manufacturer strings."""
-        try:
-            import subprocess
+        """Query Windows firmware for VM manufacturer/model strings."""
+        import subprocess
 
-            out = (
-                subprocess.check_output(
-                    ["wmic", "computersystem", "get", "manufacturer,model"],
-                    timeout=5,
-                    stderr=subprocess.DEVNULL,
+        commands = [
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-Command",
+                "(Get-CimInstance Win32_ComputerSystem | "
+                "Select-Object Manufacturer,Model | Out-String);"
+                "(Get-CimInstance Win32_BIOS | "
+                "Select-Object Manufacturer,SMBIOSBIOSVersion,Version | Out-String)",
+            ],
+            ["wmic", "computersystem", "get", "manufacturer,model"],
+        ]
+        for command in commands:
+            try:
+                out = (
+                    subprocess.check_output(
+                        command,
+                        timeout=8,
+                        stderr=subprocess.DEVNULL,
+                    )
+                    .decode("utf-8", errors="ignore")
+                    .lower()
                 )
-                .decode("utf-8", errors="ignore")
-                .lower()
-            )
-            for name in _VM_PRODUCT_NAMES:
-                if name in out:
+                for name in _VM_PRODUCT_NAMES:
+                    if name in out:
+                        return True
+                if "edk ii" in out or "ovmf" in out or "bochs" in out:
                     return True
-        except Exception as exc:
-            logger.debug("Detection check failed: %s", exc)
+            except Exception as exc:
+                logger.debug("VM detection command failed: %s", exc)
+                continue
         return False
 
 

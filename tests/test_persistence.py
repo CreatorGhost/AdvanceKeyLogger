@@ -159,6 +159,30 @@ class TestHotSwitchListeners:
         assert keyboard.started == 1 and keyboard.is_running is True
         assert screenshot.stopped == 1 and screenshot.is_running is False
 
+    def test_apply_capture_change_instantiates_new_capture(self, monkeypatch):
+        class FakeNewCapture:
+            def __init__(self, cfg, global_config=None):
+                self.cfg = cfg
+                self.global_config = global_config
+                self.capture_name = None
+                self.is_running = False
+
+            def start(self):
+                self.is_running = True
+
+            def stop(self):
+                self.is_running = False
+
+        monkeypatch.setattr(main, "get_capture_class", lambda name: FakeNewCapture)
+        captures = []
+        old = {"capture": {"audio": {"enabled": False}}}
+        new = {"capture": {"audio": {"enabled": True}}}
+        assert main._apply_capture_change(captures, old, new) is True
+        assert len(captures) == 1
+        assert captures[0].capture_name == "audio"
+        assert captures[0].is_running is True
+        assert captures[0].global_config == new
+
     def test_apply_harvest_change(self):
         class FakeScheduler:
             _interval = 3600

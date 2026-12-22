@@ -62,8 +62,10 @@ class Settings:
             raise
 
         config_candidate = Path(config_path).expanduser() if config_path else None
+        resolved_config_path = ""
         if config_candidate and config_candidate.exists():
             config_resolved = config_candidate.resolve()
+            resolved_config_path = str(config_resolved)
             try:
                 with config_resolved.open() as f:
                     user_config = yaml.safe_load(f)
@@ -73,6 +75,8 @@ class Settings:
             except yaml.YAMLError as e:
                 logger.error("Failed to parse user config %s: %s", config_resolved, e)
                 raise
+        if resolved_config_path:
+            self._config["config_path"] = resolved_config_path
 
         self._apply_env_overrides()
         self._validate()

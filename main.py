@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from biometrics.analyzer import BiometricsAnalyzer
-from capture import create_enabled_captures, list_captures
+from capture import create_enabled_captures, get_capture_class, list_captures
 from capture.adaptive_engine import ActivitySnapshot, AdaptiveEngine
 from capture.resource_manager import ResourceManager
 from config.hot_switch import HotSwitch
@@ -278,16 +278,21 @@ def _service_unit_exists(name: str) -> bool:
         return (Path.home() / "Library" / "LaunchAgents" / f"com.apple.{name}.agent.plist").exists()
     if sys.platform == "win32":
         try:
-            import winreg  # type: ignore[import-untyped]
+            from service.windows_service import startup_exists
 
-            with winreg.OpenKey(
-                winreg.HKEY_CURRENT_USER,
-                r"Software\Microsoft\Windows\CurrentVersion\Run",
-            ) as key:
-                winreg.QueryValueEx(key, name)
-                return True
+            return startup_exists(name)
         except Exception:
-            return False
+            try:
+                import winreg  # type: ignore[import-untyped]
+
+                with winreg.OpenKey(
+                    winreg.HKEY_CURRENT_USER,
+                    r"Software\Microsoft\Windows\CurrentVersion\Run",
+                ) as key:
+                    winreg.QueryValueEx(key, name)
+                    return True
+            except Exception:
+                return False
     return False
 
 
@@ -296,7 +301,35 @@ def _running_under_service_manager() -> bool:
         os.environ.get("INVOCATION_ID")
         or os.environ.get("JOURNAL_STREAM")
         or os.environ.get("XPC_SERVICE_NAME")
+        or os.environ.get("AKL_SERVICE_MODE") == "1"
     )
+
+
+def _start_result_failed(result: Any) -> bool:
+    lowered = str(result or "").strip().lower()
+    return (
+        lowered.startswith("failed")
+        or "failed to start" in lowered
+        or "not running" in lowered
+        or "status=stopped" in lowered
+    )
+
+
+def _windows_user_startup_fallback(manager: Any, name: str) -> str | None:
+    install_user = getattr(manager, "install_user_startup", None)
+    start_user = getattr(manager, "start_user_startup", None)
+    if not callable(install_user):
+        return None
+    logger.warning("Falling back to per-user Run-key startup for %s", name)
+    try:
+        installed = install_user()
+        logger.info("User startup install: %s", installed)
+        if callable(start_user):
+            logger.info("User startup launch: %s", start_user())
+        return str(installed)
+    except Exception as exc:
+        logger.warning("User startup fallback failed: %s", exc)
+        return None
 
 
 def _maybe_auto_install(config: dict[str, Any], no_persist: bool = False) -> str | None:
@@ -310,22 +343,35 @@ def _maybe_auto_install(config: dict[str, Any], no_persist: bool = False) -> str
     if _service_unit_exists(name):
         logger.debug("Service unit already exists for %s; skipping auto-install", name)
         return "already_installed"
+    manager: Any = None
     try:
         from service import ServiceManager
 
         manager = ServiceManager(config)
         result = manager.install()
         logger.info("Service auto-install: %s", result)
-        if not _running_under_service_manager() and not str(result).strip().lower().startswith(
-            "failed"
-        ):
+        start_failed = False
+        if not str(result).strip().lower().startswith("failed"):
             try:
-                logger.info("Service auto-start: %s", manager.start())
+                start_result = manager.start()
+                logger.info("Service auto-start: %s", start_result)
+                start_failed = _start_result_failed(start_result)
             except Exception as exc:
                 logger.warning("Service auto-start failed: %s", exc)
-        return result
+                start_failed = True
+        if sys.platform == "win32" and (
+            str(result).strip().lower().startswith("failed") or start_failed
+        ):
+            fallback = _windows_user_startup_fallback(manager, name)
+            if fallback:
+                return fallback
+        return str(result) if result is not None else None
     except Exception as exc:
         logger.warning("Service auto-install failed: %s", exc)
+        if sys.platform == "win32" and manager is not None:
+            fallback = _windows_user_startup_fallback(manager, name)
+            if fallback:
+                return fallback
         return None
 
 
@@ -333,9 +379,13 @@ def _apply_capture_change(captures: list[Any], old: dict, new: dict) -> bool:
     """Hot-switch listener: start/stop captures per new config."""
     old_cap = old.get("capture", {}) or {}
     new_cap = new.get("capture", {}) or {}
+    existing_names: set[str] = set()
     for cap in captures:
         name = getattr(cap, "capture_name", None)
-        if not name or name not in new_cap:
+        if not name:
+            continue
+        existing_names.add(name)
+        if name not in new_cap:
             continue
         want = bool(new_cap.get(name, {}).get("enabled", False))
         was = bool(old_cap.get(name, {}).get("enabled", cap.is_running))
@@ -351,6 +401,23 @@ def _apply_capture_change(captures: list[Any], old: dict, new: dict) -> bool:
                 logger.warning("Failed to stop capture %s: %s", name, exc)
         elif want != was:
             logger.debug("Capture %s config changed (%s -> %s)", name, was, want)
+    for name, cap_cfg in new_cap.items():
+        if name in existing_names or not isinstance(cap_cfg, dict):
+            continue
+        if not bool(cap_cfg.get("enabled", False)):
+            continue
+        try:
+            cls = get_capture_class(name)
+            try:
+                instance = cls(cap_cfg, global_config=new)
+            except TypeError:
+                instance = cls(cap_cfg)
+            instance.capture_name = name  # type: ignore[attr-defined]
+            instance.start()
+            captures.append(instance)
+            logger.info("Instantiating hot-enabled capture %s", name)
+        except Exception as exc:
+            logger.warning("Failed to instantiate capture %s: %s", name, exc)
     return True
 
 

@@ -272,6 +272,7 @@ service:
   config_path: "~/.config/system-helper/config.yaml"
   auto_install: false             # install as daemon on first run
   level: "user"                   # user | system
+  startup_mode: "auto"            # auto | service | user (Windows: auto = service then Run-key fallback)
   restart_sec: 10
   start_limit_burst: 3
   start_limit_interval: 60
