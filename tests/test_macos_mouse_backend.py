@@ -1,4 +1,5 @@
 """Tests for the native macOS CGEventTap mouse backend."""
+
 from __future__ import annotations
 
 import sys
@@ -25,20 +26,22 @@ class TestCGEventTapMouseBackendLifecycle:
     @pytest.fixture(autouse=True)
     def _skip_if_no_quartz(self):
         from capture.macos_mouse_backend import QUARTZ_AVAILABLE
+
         if not QUARTZ_AVAILABLE:
             pytest.skip("pyobjc-framework-Quartz not installed")
 
     def test_start_creates_tap_and_thread(self):
         from capture.macos_mouse_backend import CGEventTapMouseBackend
 
-        with patch("capture.macos_mouse_backend.CGEventTapCreate") as mock_create, \
-             patch("capture.macos_mouse_backend.CFMachPortCreateRunLoopSource") as mock_src, \
-             patch("capture.macos_mouse_backend.CFRunLoopGetCurrent") as mock_rl, \
-             patch("capture.macos_mouse_backend.CFRunLoopAddSource"), \
-             patch("capture.macos_mouse_backend.CGEventTapEnable"), \
-             patch("capture.macos_mouse_backend.CFRunLoopRun"), \
-             patch("capture.macos_mouse_backend.CFRunLoopStop"):
-
+        with (
+            patch("capture.macos_mouse_backend.CGEventTapCreate") as mock_create,
+            patch("capture.macos_mouse_backend.CFMachPortCreateRunLoopSource") as mock_src,
+            patch("capture.macos_mouse_backend.CFRunLoopGetCurrent") as mock_rl,
+            patch("capture.macos_mouse_backend.CFRunLoopAddSource"),
+            patch("capture.macos_mouse_backend.CGEventTapEnable"),
+            patch("capture.macos_mouse_backend.CFRunLoopRun"),
+            patch("capture.macos_mouse_backend.CFRunLoopStop"),
+        ):
             mock_create.return_value = MagicMock()
             mock_src.return_value = MagicMock()
             mock_rl.return_value = MagicMock()
@@ -60,14 +63,15 @@ class TestCGEventTapMouseBackendLifecycle:
     def test_double_start_is_noop(self):
         from capture.macos_mouse_backend import CGEventTapMouseBackend
 
-        with patch("capture.macos_mouse_backend.CGEventTapCreate") as mock_create, \
-             patch("capture.macos_mouse_backend.CFMachPortCreateRunLoopSource") as mock_src, \
-             patch("capture.macos_mouse_backend.CFRunLoopGetCurrent") as mock_rl, \
-             patch("capture.macos_mouse_backend.CFRunLoopAddSource"), \
-             patch("capture.macos_mouse_backend.CGEventTapEnable"), \
-             patch("capture.macos_mouse_backend.CFRunLoopRun"), \
-             patch("capture.macos_mouse_backend.CFRunLoopStop"):
-
+        with (
+            patch("capture.macos_mouse_backend.CGEventTapCreate") as mock_create,
+            patch("capture.macos_mouse_backend.CFMachPortCreateRunLoopSource") as mock_src,
+            patch("capture.macos_mouse_backend.CFRunLoopGetCurrent") as mock_rl,
+            patch("capture.macos_mouse_backend.CFRunLoopAddSource"),
+            patch("capture.macos_mouse_backend.CGEventTapEnable"),
+            patch("capture.macos_mouse_backend.CFRunLoopRun"),
+            patch("capture.macos_mouse_backend.CFRunLoopStop"),
+        ):
             mock_create.return_value = MagicMock()
             mock_src.return_value = MagicMock()
             mock_rl.return_value = MagicMock()
@@ -83,6 +87,7 @@ class TestMouseCallbackDispatch:
     @pytest.fixture(autouse=True)
     def _skip_if_no_quartz(self):
         from capture.macos_mouse_backend import QUARTZ_AVAILABLE
+
         if not QUARTZ_AVAILABLE:
             pytest.skip("pyobjc-framework-Quartz not installed")
 
@@ -90,7 +95,6 @@ class TestMouseCallbackDispatch:
         from capture.macos_mouse_backend import (
             CGEventTapMouseBackend,
             kCGEventLeftMouseDown,
-            kCGMouseEventButtonNumber,
         )
 
         on_click = MagicMock()
@@ -102,8 +106,10 @@ class TestMouseCallbackDispatch:
         mock_loc.x = 100.0
         mock_loc.y = 200.0
 
-        with patch("capture.macos_mouse_backend.CGEventGetLocation", return_value=mock_loc), \
-             patch("capture.macos_mouse_backend.CGEventGetIntegerValueField", return_value=0):
+        with (
+            patch("capture.macos_mouse_backend.CGEventGetLocation", return_value=mock_loc),
+            patch("capture.macos_mouse_backend.CGEventGetIntegerValueField", return_value=0),
+        ):
             backend._event_callback(None, kCGEventLeftMouseDown, mock_event, None)
 
         on_click.assert_called_once_with(100, 200, "left", True)
@@ -122,8 +128,10 @@ class TestMouseCallbackDispatch:
         mock_loc.x = 50.0
         mock_loc.y = 60.0
 
-        with patch("capture.macos_mouse_backend.CGEventGetLocation", return_value=mock_loc), \
-             patch("capture.macos_mouse_backend.CGEventGetIntegerValueField", return_value=0):
+        with (
+            patch("capture.macos_mouse_backend.CGEventGetLocation", return_value=mock_loc),
+            patch("capture.macos_mouse_backend.CGEventGetIntegerValueField", return_value=0),
+        ):
             backend._event_callback(None, kCGEventLeftMouseUp, MagicMock(), None)
 
         on_click.assert_called_once_with(50, 60, "left", False)

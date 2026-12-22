@@ -61,13 +61,15 @@ def test_intermediate_salt_decrypt_fallback():
     legacy salts fail.
     """
     import os
+
+    from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-    from cryptography.hazmat.primitives import hashes
+
     from crypto.envelope import (
         _HKDF_SALT_INTERMEDIATE,
-        _wrap_aad,
         _payload_aad,
+        _wrap_aad,
         compute_envelope_id,
     )
     from crypto.signer import sign_message

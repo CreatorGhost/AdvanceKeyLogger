@@ -1,6 +1,7 @@
 """
 ProfileMatcher compares live typing profiles against stored profiles.
 """
+
 from __future__ import annotations
 
 import math

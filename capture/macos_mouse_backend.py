@@ -6,23 +6,30 @@ event tap API for mouse click and movement events.
 
 Falls back gracefully when pyobjc is not installed (see QUARTZ_AVAILABLE).
 """
+
 from __future__ import annotations
 
 import logging
 import threading
 import time
-from typing import Callable
+from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
 
 QUARTZ_AVAILABLE = False
 try:
     from Quartz import (
+        CFMachPortCreateRunLoopSource,
+        CFRunLoopAddSource,
+        CFRunLoopGetCurrent,
+        CFRunLoopRun,
+        CFRunLoopStop,
         CGEventGetIntegerValueField,
         CGEventGetLocation,
         CGEventMaskBit,
         CGEventTapCreate,
         CGEventTapEnable,
+        kCFRunLoopCommonModes,
         kCGEventLeftMouseDown,
         kCGEventLeftMouseUp,
         kCGEventMouseMoved,
@@ -34,14 +41,6 @@ try:
         kCGHeadInsertEventTap,
         kCGMouseEventButtonNumber,
         kCGSessionEventTap,
-    )
-    from Quartz import (
-        CFMachPortCreateRunLoopSource,
-        CFRunLoopAddSource,
-        CFRunLoopGetCurrent,
-        CFRunLoopRun,
-        CFRunLoopStop,
-        kCFRunLoopCommonModes,
     )
 
     QUARTZ_AVAILABLE = True
@@ -117,9 +116,7 @@ class CGEventTapMouseBackend:
             )
 
         self._running = True
-        self._thread = threading.Thread(
-            target=self._run_loop, daemon=True, name="cgeventtap-mouse"
-        )
+        self._thread = threading.Thread(target=self._run_loop, daemon=True, name="cgeventtap-mouse")
         self._thread.start()
         logger.info("CGEventTap mouse backend started")
 

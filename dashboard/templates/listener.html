@@ -1,0 +1,237 @@
+{% extends "base.html" %}
+
+{% block title %}Listener{% endblock %}
+{% block page_title %}Listener{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <div>
+        <div class="eyebrow">Data Plane</div>
+        <h1>Listener Control</h1>
+        <p>Start, stop, and secure the E2E ingest server that receives agent telemetry.</p>
+    </div>
+    <div class="page-head-actions">
+        <a href="/payload" class="btn">Open Payload Builder</a>
+        <a href="/captures" class="btn">View Captures</a>
+    </div>
+</div>
+
+<div class="tabs" id="listenerTabs" style="margin-bottom:16px">
+    <button class="tab active" data-tab="tab-listener">Listener</button>
+    <button class="tab" data-tab="tab-c2">C2</button>
+</div>
+
+<div class="tab-panel active" id="tab-listener">
+<!-- Server status -->
+<div class="card card-elevated">
+    <div class="status-hero">
+        <div class="status-hero-main">
+            <span class="status-orb" id="listenerStatusOrb">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12h4l3-9 5 18 3-9h5"/></svg>
+            </span>
+            <div>
+                <div class="status-title" id="listenerStatusTitle">Listener stopped</div>
+                <div class="status-sub" id="listenerStatusSub">Ingest server is not running</div>
+            </div>
+            <span class="pill" id="listenerStatusPill"><span class="pill-dot"></span> stopped</span>
+        </div>
+        <div class="page-head-actions">
+            <button class="btn btn-primary" id="listenerStartBtn">Start Listener</button>
+            <button class="btn btn-danger" id="listenerStopBtn">Stop</button>
+            <button class="btn" id="listenerRestartBtn">Restart</button>
+        </div>
+    </div>
+    <div class="metric-row">
+        <div class="mini-metric"><div class="label">PID</div><div class="value" id="listenerPid">--</div></div>
+        <div class="mini-metric"><div class="label">Host : Port</div><div class="value" id="listenerHostPort">--</div></div>
+        <div class="mini-metric"><div class="label">Uptime</div><div class="value" id="listenerUptime">--</div></div>
+        <div class="mini-metric"><div class="label">Captures DB</div><div class="value" id="listenerCapturesDb" style="font-size:11px;overflow:hidden;text-overflow:ellipsis">--</div></div>
+    </div>
+    <div class="warning-list" id="listenerWarnings" style="display:none"></div>
+</div>
+
+<div class="section-grid-2">
+    <!-- Server key -->
+    <div class="card">
+        <div class="card-header">
+            <h2 class="card-title">Server Public Key</h2>
+            <span class="badge" id="listenerKeyBadge">X25519</span>
+        </div>
+        <label class="form-label">Base64 public key</label>
+        <div class="input-row">
+            <input type="text" class="form-input" id="listenerPublicKey" readonly placeholder="No key generated yet" style="font-family:var(--font-mono);font-size:11.5px">
+            <button class="btn copy-btn" id="copyKeyBtn" title="Copy key">Copy</button>
+        </div>
+        <div class="page-head-actions" style="margin-top:12px">
+            <button class="btn btn-primary" id="generateKeyBtn">Generate / Rotate Key</button>
+            <span class="form-hint" style="margin:0">Embedded into payloads automatically.</span>
+        </div>
+    </div>
+
+    <!-- Clients -->
+    <div class="card">
+        <div class="card-header">
+            <h2 class="card-title">Allowed Client Keys</h2>
+            <span class="badge" id="clientCountBadge">0</span>
+        </div>
+        <div id="clientsList"><div class="empty-state-sm">Loading clients...</div></div>
+        <div class="input-row" style="margin-top:12px">
+            <input type="text" class="form-input" id="clientKeyInput" placeholder="Paste base64 client public key" style="font-family:var(--font-mono);font-size:11.5px">
+            <button class="btn btn-primary" id="addClientBtn">Add</button>
+        </div>
+    </div>
+</div>
+
+<!-- Listener config -->
+<div class="card">
+    <div class="card-header">
+        <h2 class="card-title">Listener Configuration</h2>
+        <span class="form-hint" style="margin:0">Changes require a listener restart</span>
+    </div>
+    <div class="form-grid-3">
+        <div class="form-field">
+            <label class="form-label">Host</label>
+            <input type="text" class="form-input" id="cfgHost" placeholder="0.0.0.0">
+        </div>
+        <div class="form-field">
+            <label class="form-label">Port</label>
+            <input type="number" class="form-input" id="cfgPort" min="1" max="65535">
+        </div>
+        <div class="form-field">
+            <label class="form-label">Rate limit / min</label>
+            <input type="number" class="form-input" id="cfgRateLimit" min="1">
+        </div>
+        <div class="form-field">
+            <label class="form-label">Storage directory</label>
+            <input type="text" class="form-input" id="cfgStorageDir">
+        </div>
+        <div class="form-field">
+            <label class="form-label">Captures database</label>
+            <input type="text" class="form-input" id="cfgCapturesDb">
+        </div>
+        <div class="form-field">
+            <label class="form-label">Max payload bytes</label>
+            <input type="number" class="form-input" id="cfgMaxPayload" min="1">
+        </div>
+        <div class="form-field">
+            <label class="form-label">TLS certfile</label>
+            <input type="text" class="form-input" id="cfgSslCert" placeholder="Optional">
+        </div>
+        <div class="form-field">
+            <label class="form-label">TLS keyfile</label>
+            <input type="text" class="form-input" id="cfgSslKey" placeholder="Optional">
+        </div>
+        <div class="form-field">
+            <label class="form-label">Registration</label>
+            <label class="check-row"><input type="checkbox" id="cfgAllowOpen"> Allow open registration</label>
+        </div>
+    </div>
+    <div class="page-head-actions" style="margin-top:14px">
+        <button class="btn btn-primary" id="saveConfigBtn">Save Configuration</button>
+        <span class="form-hint" id="configSaveMsg" style="margin:0"></span>
+    </div>
+</div>
+
+<div class="section-grid-2">
+    <!-- Enrollment keys -->
+    <div class="card">
+        <div class="card-header">
+            <h2 class="card-title">Fleet Enrollment Keys</h2>
+            <span class="badge" id="enrollmentCountBadge">0</span>
+        </div>
+        <div id="enrollmentKeysList"><div class="empty-state-sm">Loading enrollment keys...</div></div>
+        <div class="input-row" style="margin-top:12px">
+            <input type="text" class="form-input" id="enrollmentLabel" placeholder="Label (e.g. campaign-alpha)">
+            <button class="btn btn-primary" id="createEnrollmentBtn">Create Key</button>
+        </div>
+    </div>
+
+    <!-- Fleet controller -->
+    <div class="card">
+        <div class="card-header">
+            <h2 class="card-title">Fleet Controller</h2>
+            <span class="badge" id="fleetStatusBadge">--</span>
+        </div>
+        <div id="fleetControllerStatus"><div class="empty-state-sm">Loading fleet status...</div></div>
+    </div>
+</div>
+</div>
+
+<!-- C2 tab -->
+<div class="tab-panel" id="tab-c2">
+    <div class="section-grid-2">
+        <div class="card">
+            <div class="card-header">
+                <h2 class="card-title">HTTPS-Covert C2 Endpoint</h2>
+                <span class="badge badge-green" id="c2HttpsBadge">Ready</span>
+            </div>
+            <label class="form-label">Collection endpoint</label>
+            <div class="input-row">
+                <input type="text" class="form-input" id="c2HttpsUrl" readonly placeholder="http://127.0.0.1:8000/collect" style="font-family:var(--font-mono);font-size:11.5px">
+                <button class="btn copy-btn" id="copyC2HttpsBtn">Copy</button>
+            </div>
+            <div class="form-hint" style="margin-top:8px">Set <code>c2.method: https_covert</code> and <code>c2.https_covert.endpoint</code> to this URL.</div>
+        </div>
+
+        <div class="card">
+            <div class="card-header">
+                <h2 class="card-title">DNS Responder</h2>
+                <span class="badge" id="c2DnsBadge">--</span>
+            </div>
+            <div class="metric-row">
+                <div class="mini-metric"><div class="label">Zone (c2.dns.domain)</div><div class="value" id="c2DnsDomain" style="font-size:12px">--</div></div>
+                <div class="mini-metric"><div class="label">Nameserver (c2.dns.nameserver)</div><div class="value" id="c2DnsNameserver" style="font-size:12px">--</div></div>
+                <div class="mini-metric"><div class="label">UDP Port</div><div class="value" id="c2DnsPort">--</div></div>
+                <div class="mini-metric"><div class="label">Pending Commands</div><div class="value" id="c2PendingCount">--</div></div>
+            </div>
+            <div class="form-hint" style="margin-top:10px">Enable the responder in config (<code>c2.dns.enabled: true</code>) and point payload DNS config at this host/port.</div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header">
+            <h2 class="card-title">Queue C2 Command</h2>
+            <span class="form-hint" style="margin:0">Delivered on the next beacon/poll for that agent</span>
+        </div>
+        <div class="form-grid-3">
+            <div class="form-field">
+                <label class="form-label">Agent ID</label>
+                <input type="text" class="form-input" id="c2CmdAgent" placeholder="agent or payload id">
+            </div>
+            <div class="form-field">
+                <label class="form-label">Action</label>
+                <input type="text" class="form-input" id="c2CmdAction" placeholder="ping">
+            </div>
+            <div class="form-field full">
+                <label class="form-label">Parameters (JSON)</label>
+                <textarea class="form-textarea" id="c2CmdParams" rows="2">{}</textarea>
+            </div>
+        </div>
+        <div class="page-head-actions" style="margin-top:12px">
+            <button class="btn btn-primary" id="queueC2CmdBtn">Queue Command</button>
+            <span class="form-hint" id="c2CmdMsg" style="margin:0"></span>
+        </div>
+    </div>
+
+    <div class="card" style="padding:0">
+        <div class="card-header" style="padding:14px 16px;margin-bottom:0;border-bottom:1px solid var(--border)">
+            <h2 class="card-title">Recent C2 Beacons</h2>
+            <button class="btn btn-sm" id="refreshC2Btn">Refresh</button>
+        </div>
+        <div class="table-wrapper">
+            <table class="data-table">
+                <thead>
+                    <tr><th>Time</th><th>Agent</th><th>Channel</th><th>Type</th><th>Payload</th><th>Remote</th></tr>
+                </thead>
+                <tbody id="c2BeaconsBody">
+                    <tr><td colspan="6" class="empty-state-sm">Loading C2 beacons...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/listener.js"></script>
+{% endblock %}

@@ -1,4 +1,5 @@
 """Authentication for the dashboard."""
+
 from __future__ import annotations
 
 import hashlib
@@ -9,7 +10,7 @@ import secrets
 import threading
 import time
 from collections import defaultdict
-from typing import Any
+from typing import Any, cast
 
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import RedirectResponse
@@ -129,7 +130,7 @@ def get_current_user(request: Request) -> str | None:
         if time.time() - session["created"] > _SESSION_TTL:
             _sessions.pop(token, None)
             return None
-        return session["username"]
+        return str(session["username"])
 
 
 def require_auth(request: Request) -> RedirectResponse | None:
@@ -137,6 +138,23 @@ def require_auth(request: Request) -> RedirectResponse | None:
     if get_current_user(request) is None:
         return RedirectResponse(url="/login", status_code=302)
     return None
+
+
+def generate_csrf_token() -> str:
+    """Generate a new random CSRF token."""
+    return secrets.token_urlsafe(32)
+
+
+def validate_csrf_token(request: Request) -> bool:
+    """Validate double-submit CSRF token (cookie vs X-CSRF-Token header)."""
+    # CSRF only applies to session-authenticated browser requests.
+    if not request.cookies.get("session_token"):
+        return True
+    cookie_token = request.cookies.get("csrf_token", "")
+    header_token = request.headers.get("x-csrf-token") or request.headers.get("x-xsrf-token") or ""
+    if not cookie_token or not header_token:
+        return False
+    return hmac.compare_digest(cookie_token, header_token)
 
 
 def _is_rate_limited(ip: str) -> bool:
@@ -166,20 +184,26 @@ async def login(request: Request) -> Response:
     if _is_rate_limited(client_ip):
         logger.warning("Rate limited login attempt from %s", client_ip)
         templates = request.app.state.templates
-        return templates.TemplateResponse(
-            request,
-            "login.html",
-            {"error": "Too many login attempts. Please try again later."},
-            status_code=429,
+        return cast(
+            Response,
+            templates.TemplateResponse(
+                request,
+                "login.html",
+                {"error": "Too many login attempts. Please try again later."},
+                status_code=429,
+            ),
         )
 
     form = await request.form()
-    username = form.get("username", "")
-    password = form.get("password", "")
+    raw_username = form.get("username", "")
+    raw_password = form.get("password", "")
+    username = raw_username if isinstance(raw_username, str) else ""
+    password = raw_password if isinstance(raw_password, str) else ""
 
     # Offload CPU-intensive PBKDF2 (480K iterations) to thread pool
     # to avoid blocking the event loop for hundreds of milliseconds.
     import asyncio
+
     password_ok = await asyncio.to_thread(verify_password, password, _ADMIN_PASSWORD_HASH)
     if username == _ADMIN_USERNAME and password_ok:
         # Migrate legacy SHA-256 hashes to PBKDF2 on successful login
@@ -208,11 +232,14 @@ async def login(request: Request) -> Response:
         _login_attempts[client_ip].append(time.time())
 
     templates = request.app.state.templates
-    return templates.TemplateResponse(
-        request,
-        "login.html",
-        {"error": "Invalid username or password"},
-        status_code=401,
+    return cast(
+        Response,
+        templates.TemplateResponse(
+            request,
+            "login.html",
+            {"error": "Invalid username or password"},
+            status_code=401,
+        ),
     )
 
 

@@ -1,4 +1,5 @@
 """Server-side key management for E2E envelopes."""
+
 from __future__ import annotations
 
 import base64

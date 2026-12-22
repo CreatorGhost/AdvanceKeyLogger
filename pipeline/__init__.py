@@ -3,12 +3,13 @@ Middleware pipeline package.
 
 Provides a configurable chain of middleware for capture events.
 """
+
 from __future__ import annotations
 
 import logging
 
 from pipeline.core import Pipeline
-from pipeline.registry import register_middleware, get_middleware_class, list_middleware
+from pipeline.registry import get_middleware_class, list_middleware, register_middleware
 
 logger = logging.getLogger(__name__)
 

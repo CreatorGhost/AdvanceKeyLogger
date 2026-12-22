@@ -24,15 +24,18 @@ Usage::
 
 EDUCATIONAL PURPOSE ONLY.
 """
+
 from __future__ import annotations
 
 import base64
+import contextlib
 import logging
 import random
 import ssl
 import time
 from typing import Any
 
+from transport import register_transport
 from transport.base import BaseTransport
 
 logger = logging.getLogger(__name__)
@@ -114,6 +117,7 @@ def _make_session_id() -> str:
     return f"{random.randint(100000000, 999999999)}.{int(time.time())}"
 
 
+@register_transport("domain_fronting")
 class DomainFrontedTransport(BaseTransport):
     """Route data through a CDN using domain fronting.
 
@@ -150,9 +154,7 @@ class DomainFrontedTransport(BaseTransport):
             self.config.get("front_domain", random.choice(preset["front_domains"]))
         )
         self._real_host: str = str(self.config.get("real_host", ""))
-        self._path: str = str(
-            self.config.get("path", random.choice(preset["paths"]))
-        )
+        self._path: str = str(self.config.get("path", random.choice(preset["paths"])))
         self._port: int = int(self.config.get("port", preset.get("port", 443)))
         self._timeout: int = int(self.config.get("timeout", 30))
         self._verify_ssl: bool = bool(self.config.get("verify_ssl", True))
@@ -277,7 +279,10 @@ class DomainFrontedTransport(BaseTransport):
                     body["ec"] = str(meta["type"])
                 headers = {"Content-Type": content_type}
                 resp = self._session.post(
-                    url, json=body, headers=headers, timeout=self._timeout,
+                    url,
+                    json=body,
+                    headers=headers,
+                    timeout=self._timeout,
                 )
             else:
                 # Form-encoded body: append data as parameter
@@ -287,18 +292,24 @@ class DomainFrontedTransport(BaseTransport):
                 form_body += f"&cd1={encoded_data}"
                 headers = {"Content-Type": content_type}
                 resp = self._session.post(
-                    url, data=form_body, headers=headers, timeout=self._timeout,
+                    url,
+                    data=form_body,
+                    headers=headers,
+                    timeout=self._timeout,
                 )
 
             success = 200 <= resp.status_code < 300
             if success:
                 logger.debug(
                     "Domain-fronted send OK (%d bytes via %s, HTTP %d)",
-                    len(data), self._front_domain, resp.status_code,
+                    len(data),
+                    self._front_domain,
+                    resp.status_code,
                 )
             else:
                 logger.warning(
-                    "Domain-fronted send returned HTTP %d", resp.status_code,
+                    "Domain-fronted send returned HTTP %d",
+                    resp.status_code,
                 )
             return success
 
@@ -309,10 +320,8 @@ class DomainFrontedTransport(BaseTransport):
     def disconnect(self) -> None:
         """Close the HTTPS session and release resources."""
         if self._session is not None:
-            try:
+            with contextlib.suppress(Exception):
                 self._session.close()
-            except Exception:
-                pass
             self._session = None
         self._ssl_context = None
         self._connected = False

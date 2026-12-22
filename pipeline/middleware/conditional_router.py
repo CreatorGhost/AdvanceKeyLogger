@@ -2,6 +2,7 @@
 Middleware: ConditionalRouter
 Annotates events with a route based on type.
 """
+
 from __future__ import annotations
 
 from typing import Any

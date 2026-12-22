@@ -152,7 +152,7 @@ class TestFleetManagement:
                 "capabilities": {},
                 "metadata": {},
             },
-            timeout=10
+            timeout=10,
         )
         assert response.status_code in [200, 201]
 
@@ -189,6 +189,7 @@ class TestStealth:
     def test_process_masking(self):
         """Test process name masking"""
         import psutil
+
         current_process = psutil.Process()
 
         # In testing, stealth should be disabled

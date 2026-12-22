@@ -65,7 +65,7 @@ def main() -> None:
 
     import uvicorn
 
-    print(f"\n  System Dashboard")
+    print("\n  System Dashboard")
     print(f"  Running on http://{args.host}:{args.port}")
     print(f"  Login: {args.admin_user} / {'*' * len(args.admin_pass)}")
     print(f"  API docs: http://{args.host}:{args.port}/api/docs")

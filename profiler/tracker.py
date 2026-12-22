@@ -1,6 +1,7 @@
 """
 Track foreground application usage and context switches.
 """
+
 from __future__ import annotations
 
 import time

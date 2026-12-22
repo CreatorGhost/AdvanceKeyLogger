@@ -175,12 +175,11 @@ Capture and transport modules self-register via decorators:
 
 ```python
 @register_capture("keyboard")
-class KeyboardCapture(BaseCapture):
-    ...
+class KeyboardCapture(BaseCapture): ...
+
 
 @register_transport("http")
-class HttpTransport(BaseTransport):
-    ...
+class HttpTransport(BaseTransport): ...
 ```
 
 Modules are auto-imported at startup. Missing optional dependencies are handled gracefully -- the module is simply skipped.

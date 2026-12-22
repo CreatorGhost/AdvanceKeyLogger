@@ -2,12 +2,12 @@
 Middleware: ContextAnnotator
 Adds host/process/window context to events.
 """
+
 from __future__ import annotations
 
 import os
 import subprocess
 import sys
-from typing import Any
 
 from pipeline.base_middleware import BaseMiddleware, CaptureEvent
 from pipeline.context import PipelineContext
@@ -62,7 +62,7 @@ def _get_active_window_title() -> str:
         if system == "darwin":
             script = (
                 'tell application "System Events" to '
-                'get name of first application process whose frontmost is true'
+                "get name of first application process whose frontmost is true"
             )
             result = subprocess.run(
                 ["osascript", "-e", script],

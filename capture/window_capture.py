@@ -6,6 +6,7 @@ Polls for the currently focused window title and records changes.
 On macOS with pyobjc installed, uses native NSWorkspace + CGWindowListCopyWindowInfo
 instead of spawning osascript subprocesses.
 """
+
 from __future__ import annotations
 
 import ctypes
@@ -24,7 +25,7 @@ _logger = logging.getLogger(__name__)
 _USE_NATIVE_MACOS_WINDOW = False
 if get_platform() == "darwin":
     try:
-        from capture.macos_window_backend import get_active_window_title_native, APPKIT_AVAILABLE
+        from capture.macos_window_backend import APPKIT_AVAILABLE, get_active_window_title_native
 
         if APPKIT_AVAILABLE:
             _USE_NATIVE_MACOS_WINDOW = True
@@ -66,10 +67,7 @@ class WindowCapture(BaseCapture):
         self._stop_event.set()
         thread.join(timeout=5.0)
         if thread.is_alive():
-            self.logger.warning(
-                "Window capture thread still alive after join; "
-                "_stop_event was set"
-            )
+            self.logger.warning("Window capture thread still alive after join; _stop_event was set")
         self._running = False
 
     def collect(self) -> list[dict[str, Any]]:
@@ -86,9 +84,7 @@ class WindowCapture(BaseCapture):
             if title and title != self._last_title:
                 self._last_title = title
                 with self._lock:
-                    self._buffer.append(
-                        {"type": "window", "data": title, "timestamp": time.time()}
-                    )
+                    self._buffer.append({"type": "window", "data": title, "timestamp": time.time()})
             self._stop_event.wait(self._poll_interval)
 
 
@@ -133,7 +129,7 @@ def _get_active_window_title() -> str:
             # Fallback: osascript subprocess
             script = (
                 'tell application "System Events" to '
-                'get name of first application process whose frontmost is true'
+                "get name of first application process whose frontmost is true"
             )
             result = subprocess.run(
                 ["osascript", "-e", script],

@@ -1,9 +1,11 @@
 """Tests for the storage layer."""
+
 from __future__ import annotations
 
 import time
-import pytest
 from pathlib import Path
+
+import pytest
 
 from storage.manager import StorageManager
 from storage.sqlite_storage import SQLiteStorage
@@ -79,9 +81,7 @@ class TestStorageManager:
 
     def test_rotation_disabled(self, tmp_path: Path):
         """With rotation disabled, store fails when full."""
-        storage = StorageManager(
-            data_dir=str(tmp_path), max_size_mb=1, rotation=False
-        )
+        storage = StorageManager(data_dir=str(tmp_path), max_size_mb=1, rotation=False)
         # Fill to near-capacity with multiple smaller files
         for i in range(10):
             storage.store(b"x" * (100 * 1024), f"chunk_{i}.bin")

@@ -7,12 +7,12 @@ faster and lighter than pyperclip's polling approach.
 
 Falls back gracefully when pyobjc is not installed (see APPKIT_AVAILABLE).
 """
+
 from __future__ import annotations
 
 import logging
 import threading
-import time
-from typing import Any, Callable
+from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +85,7 @@ class NSPasteboardBackend:
     @staticmethod
     def _current_change_count() -> int:
         pb = NSPasteboard.generalPasteboard()
-        return pb.changeCount()
+        return int(pb.changeCount())
 
     @staticmethod
     def _read_string() -> str | None:

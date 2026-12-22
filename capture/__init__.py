@@ -15,6 +15,7 @@ Then load enabled captures from config:
     from capture import create_enabled_captures
     captures = create_enabled_captures(config_dict)
 """
+
 from __future__ import annotations
 
 import inspect
@@ -30,11 +31,13 @@ _CAPTURE_REGISTRY: dict[str, type[BaseCapture]] = {}
 
 def register_capture(name: str):
     """Decorator to register a capture plugin by name."""
+
     def decorator(cls: type[BaseCapture]) -> type[BaseCapture]:
         if not issubclass(cls, BaseCapture):
             raise TypeError(f"{cls.__name__} must inherit from BaseCapture")
         _CAPTURE_REGISTRY[name] = cls
         return cls
+
     return decorator
 
 
@@ -86,12 +89,11 @@ def create_enabled_captures(config: dict[str, Any]) -> list[BaseCapture]:
                     instance = cls(settings, global_config=config)
                 else:
                     logger.debug(
-                        "%s.__init__ does not accept 'global_config'; "
-                        "calling with settings only",
+                        "%s.__init__ does not accept 'global_config'; calling with settings only",
                         cls.__name__,
                     )
                     instance = cls(settings)
-                setattr(instance, "capture_name", name)
+                instance.capture_name = name  # type: ignore[attr-defined]
                 captures.append(instance)
             except Exception as exc:
                 # Log and skip any instantiation errors (including ValueError)

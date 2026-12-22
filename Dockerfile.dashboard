@@ -1,0 +1,78 @@
+# Operator stack: dashboard + fleet controller + listener + payload builder
+FROM python:3.11-slim-bookworm
+
+ENV PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    APP_ENV=production \
+    AKL_CONFIG_DIR=/config \
+    SVC_GENERAL__DATA_DIR=/data \
+    SVC_GENERAL__LOG_FILE=/data/app.log \
+    TMPDIR=/data/tmp \
+    SVC_STORAGE__SQLITE_PATH=/data/captures.db \
+    SVC_FLEET__DATABASE_PATH=/data/fleet.db \
+    SVC_FLEET__ENABLED=true \
+    SVC_RECORDING__DATABASE_PATH=/data/sessions.db \
+    SVC_RECORDING__FRAMES_DIR=/data/sessions/frames \
+    SVC_PAYLOAD__OUTPUT_DIR=/data/payloads \
+    SVC_PAYLOAD__DATA_DIR=/data/payloads \
+    SVC_LISTENER__HOST=0.0.0.0 \
+    SVC_LISTENER__PORT=8000 \
+    SVC_LISTENER__STORAGE_DIR=/server_data \
+    SVC_LISTENER__KEY_STORE_PATH=/server_data/keys/ \
+    SVC_LISTENER__CAPTURES_DB=/data/captures.db \
+    PUBLIC_LISTENER_URL=http://127.0.0.1:8000/ingest \
+    PUBLIC_DASHBOARD_URL=http://127.0.0.1:8080/api/v1/fleet \
+    XDG_CACHE_HOME=/tmp/.cache \
+    NUITKA_CACHE_DIR=/tmp/nuitka-cache
+
+# System packages needed for listener checks, SQLite, and Nuitka builds
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    ccache \
+    curl \
+    dnsutils \
+    patchelf \
+    python3-dev \
+    sqlite3 \
+    && rm -rf /var/lib/apt/lists/*
+# upx-ucl is not packaged for Debian bookworm arm64; UPX is optional in
+# build/pipeline.py (skipped when the `upx` binary is absent).
+
+# Dedicated non-root operator user (uid/gid 1000)
+RUN groupadd --gid 1000 app \
+    && useradd --uid 1000 --gid 1000 --create-home --shell /usr/sbin/nologin app
+
+WORKDIR /app
+COPY --chown=app:app . /app
+
+# Operator/dashboard dependencies only (no agent GUI deps such as pynput)
+RUN pip install --no-cache-dir \
+    "cryptography>=41.0.0" \
+    "fastapi>=0.104.0" \
+    "itsdangerous>=2.1.0" \
+    "jinja2>=3.1.0" \
+    "nuitka>=2.0.0" \
+    "Pillow>=10.0.0" \
+    "psutil>=5.9.0" \
+    "PyJWT>=2.8.0" \
+    "python-multipart>=0.0.6" \
+    "pyyaml>=6.0" \
+    "requests>=2.31.0" \
+    "uvicorn[standard]>=0.24.0" \
+    "websockets>=11.0" \
+    && pip install --no-cache-dir -e . --no-deps
+
+# Writable state lives in named volumes / tmpfs; nothing touches the host
+RUN mkdir -p /data /server_data /config /app/logs \
+    && chown -R app:app /data /server_data /config /app/logs
+
+USER app
+
+EXPOSE 8080 8000
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5 \
+    CMD curl -fsS http://127.0.0.1:8080/api/health >/dev/null || exit 1
+
+# exec keeps the dashboard (and its listener child) as PID 1's process for clean
+# SIGTERM handling during `docker stop`.
+CMD ["sh", "-c", "mkdir -p /data/tmp && exec python -m dashboard.run --host 0.0.0.0 --port 8080 --enable-fleet --secret-key \"${AKL_SESSION_SECRET:-local-session-secret-change-me}\" --admin-pass \"${AKL_ADMIN_PASS:?set AKL_ADMIN_PASS}\""]

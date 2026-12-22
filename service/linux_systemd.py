@@ -1,8 +1,10 @@
 """
 systemd integration for Linux.
 """
+
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import shlex
@@ -24,43 +26,65 @@ class SystemdManager:
 
         result = _run(["systemctl", "--user", "daemon-reload"], check=False)
         if result.returncode != 0:
-            logger.warning("systemctl daemon-reload failed (rc=%d): %s", result.returncode, result.stderr.strip())
-        result = _run(["systemctl", "--user", "enable", "--now", f"{spec.name}.service"], check=False)
+            logger.warning(
+                "systemctl daemon-reload failed (rc=%d): %s",
+                result.returncode,
+                result.stderr.strip(),
+            )
+        result = _run(
+            ["systemctl", "--user", "enable", "--now", f"{spec.name}.service"], check=False
+        )
         if result.returncode != 0:
-            logger.warning("systemctl enable failed (rc=%d): %s", result.returncode, result.stderr.strip())
+            logger.warning(
+                "systemctl enable failed (rc=%d): %s", result.returncode, result.stderr.strip()
+            )
             return f"Failed to enable systemd service at {unit_path}: {result.stderr.strip()}"
         return f"Installed systemd service at {unit_path}"
 
     def uninstall(self, spec) -> str:
-        result = _run(["systemctl", "--user", "disable", "--now", f"{spec.name}.service"], check=False)
+        result = _run(
+            ["systemctl", "--user", "disable", "--now", f"{spec.name}.service"], check=False
+        )
         if result.returncode != 0:
-            logger.warning("systemctl disable failed (rc=%d): %s", result.returncode, result.stderr.strip())
+            logger.warning(
+                "systemctl disable failed (rc=%d): %s", result.returncode, result.stderr.strip()
+            )
         unit_path = _unit_path(spec.name)
         if unit_path.exists():
             unit_path.unlink()
         result = _run(["systemctl", "--user", "daemon-reload"], check=False)
         if result.returncode != 0:
-            logger.warning("systemctl daemon-reload failed (rc=%d): %s", result.returncode, result.stderr.strip())
+            logger.warning(
+                "systemctl daemon-reload failed (rc=%d): %s",
+                result.returncode,
+                result.stderr.strip(),
+            )
         return f"Uninstalled systemd service {spec.name}"
 
     def start(self, spec) -> str:
         result = _run(["systemctl", "--user", "start", f"{spec.name}.service"], check=False)
         if result.returncode != 0:
-            logger.warning("systemctl start failed (rc=%d): %s", result.returncode, result.stderr.strip())
+            logger.warning(
+                "systemctl start failed (rc=%d): %s", result.returncode, result.stderr.strip()
+            )
             return f"Failed to start systemd service {spec.name}: {result.stderr.strip()}"
         return f"Started systemd service {spec.name}"
 
     def stop(self, spec) -> str:
         result = _run(["systemctl", "--user", "stop", f"{spec.name}.service"], check=False)
         if result.returncode != 0:
-            logger.warning("systemctl stop failed (rc=%d): %s", result.returncode, result.stderr.strip())
+            logger.warning(
+                "systemctl stop failed (rc=%d): %s", result.returncode, result.stderr.strip()
+            )
             return f"Failed to stop systemd service {spec.name}: {result.stderr.strip()}"
         return f"Stopped systemd service {spec.name}"
 
     def restart(self, spec) -> str:
         result = _run(["systemctl", "--user", "restart", f"{spec.name}.service"], check=False)
         if result.returncode != 0:
-            logger.warning("systemctl restart failed (rc=%d): %s", result.returncode, result.stderr.strip())
+            logger.warning(
+                "systemctl restart failed (rc=%d): %s", result.returncode, result.stderr.strip()
+            )
             return f"Failed to restart systemd service {spec.name}: {result.stderr.strip()}"
         return f"Restarted systemd service {spec.name}"
 
@@ -116,7 +140,5 @@ def sd_notify(message: str) -> None:
         pass
     finally:
         if sock is not None:
-            try:
+            with contextlib.suppress(Exception):
                 sock.close()
-            except Exception:
-                pass

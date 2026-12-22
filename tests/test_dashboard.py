@@ -1,4 +1,5 @@
 """Tests for the web dashboard."""
+
 from __future__ import annotations
 
 import pytest
@@ -8,6 +9,7 @@ try:
 
     from dashboard.app import create_app
     from dashboard.auth import configure_auth, hash_password
+
     _DASHBOARD_AVAILABLE = True
 except ImportError:
     _DASHBOARD_AVAILABLE = False

@@ -252,6 +252,7 @@ class SessionRecorder:
                     width, height = 0, 0
                     try:
                         from PIL import Image
+
                         with Image.open(filepath) as img:
                             width, height = img.size
                     except Exception:
@@ -272,6 +273,7 @@ class SessionRecorder:
     def _pil_capture(self, filepath: Path) -> None:
         """Take a screenshot using PIL and save as JPEG."""
         from PIL import ImageGrab
+
         image = ImageGrab.grab()
         image.save(str(filepath), "JPEG", quality=self._quality)
 

@@ -187,18 +187,10 @@ Track implementation status for roadmap features (25 total).
 - Automatic refresh with configurable check interval
 - Status introspection for dashboard / heartbeat integration
 
-### Bonus: Plugin Architecture
-- **Status**: Completed
-- **Location**: `plugins/__init__.py`
-- **Description**: Extensibility system allowing third-party capture, transport, and middleware plugins.
-
-#### Implemented Components:
-
-**Plugin Manager (`plugins/__init__.py`)**:
-- Three discovery modes: directory scan, pip entry points (`advkl.plugins` group), config-listed paths
-- Safe loading with per-plugin error tracking
-- Plugins use existing `@register_capture`, `@register_transport`, `@register_middleware` decorators
-- Introspection API: `list_plugins()`, `is_loaded()`
+### Removed: Plugin Loader
+- The standalone `plugins/` loader was removed during the core-coverage cleanup.
+- Extension points remain the existing `@register_capture`, `@register_transport`,
+  and `@register_middleware` decorators.
 
 ### 11. Configuration Profiles & Hot-Switching
 - **Status**: Completed

@@ -9,15 +9,17 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import logging
 import secrets
 import threading
 import time
 from enum import Enum
-from typing import Any, Union
+from typing import Any
 
 from redis.asyncio import Redis
+
 from transport import register_transport
 from transport.base import BaseTransport
 
@@ -38,7 +40,7 @@ class Message:
     def __init__(
         self,
         message_id: str,
-        data: Union[str, bytes, dict[str, Any]],
+        data: str | bytes | dict[str, Any],
         priority: MessagePriority = MessagePriority.NORMAL,
         ttl: int = 3600,
         metadata: dict[str, Any] | None = None,
@@ -204,7 +206,7 @@ class RedisQueue:
             messages = await self._redis.zrange(queue_key, 0, limit - 1, withscores=True)
 
             result = []
-            for msg_data, expiry_score in messages:
+            for msg_data, _expiry_score in messages:
                 try:
                     message_dict = json.loads(msg_data)
                     message = Message.from_dict(message_dict["message"])
@@ -305,10 +307,8 @@ class RedisTransport(BaseTransport):
         loop = self._loop
         thread = self._thread
         if loop:
-            try:
+            with contextlib.suppress(RuntimeError):
                 loop.call_soon_threadsafe(loop.stop)
-            except RuntimeError:
-                pass  # loop already closed
         if thread:
             thread.join(timeout=5.0)
         self._loop = None

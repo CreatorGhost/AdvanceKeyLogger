@@ -23,6 +23,7 @@ Usage:
         except Exception:
             breaker.record_failure()
 """
+
 from __future__ import annotations
 
 import functools
@@ -147,7 +148,8 @@ class TransportQueue:
         # Would exceed capacity — calculate how many will be dropped
         dropped_count = incoming_count - available_space
         logger.warning(
-            "TransportQueue overflow: dropping %d oldest items to make room for %d new items (capacity: %d)",
+            "TransportQueue overflow: dropping %d oldest items to make room for "
+            "%d new items (capacity: %d)",
             dropped_count,
             incoming_count,
             max_size,

@@ -4,10 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}Dashboard{% endblock %}</title>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/geist@1.3.0/dist/fonts/geist-sans/style.min.css">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/geist@1.3.0/dist/fonts/geist-mono/style.min.css">
     <link rel="stylesheet" href="/static/css/style.css">
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <script src="/static/js/chart.umd.min.js"></script>
     {% block head %}{% endblock %}
 </head>
 <body>
@@ -16,15 +14,32 @@
     <nav class="topnav">
         <div class="topnav-left">
             <button class="hamburger" id="hamburger-btn">&#9776;</button>
-            <span class="icon">&#9670;</span>
-            <span class="brand">SYS</span>
+            <span class="brand">AKL</span>
             <span class="sep">/</span>
             <span class="page">{% block page_title %}Dashboard{% endblock %}</span>
         </div>
         <div class="topnav-right">
             <div class="search-wrapper">
-                <input type="text" class="search-input" placeholder="Search..." id="search-trigger" readonly>
+                <input type="text" class="search-input" placeholder="Search pages, commands..." id="search-trigger" readonly>
                 <span class="search-badge">&#8984;K</span>
+            </div>
+            <div class="alert-bell-wrap">
+                <button class="icon-btn" id="alertBell" title="Alerts" aria-label="Alerts">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/>
+                        <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+                    </svg>
+                    <span class="count-badge" id="alertCountBadge" style="display:none">0</span>
+                </button>
+                <div class="alert-dropdown" id="alertDropdown">
+                    <div class="alert-dropdown-head">
+                        <span>Security Alerts</span>
+                        <button class="btn btn-sm btn-ghost" id="markAlertsRead">Mark all read</button>
+                    </div>
+                    <div class="alert-list" id="alertList">
+                        <div class="empty-state-sm">Loading alerts...</div>
+                    </div>
+                </div>
             </div>
             <button class="theme-toggle" id="theme-toggle" title="Toggle theme">
                 <span class="icon-sun">&#9788;</span>
@@ -36,69 +51,39 @@
 
     <!-- Sidebar -->
     <aside class="sidebar" id="sidebar">
+        <a href="/dashboard" class="sidebar-brand">
+            <span class="brand-mark">&#9670;</span>
+            <span class="brand-text">SYS OPS<small>Operations Console</small></span>
+        </a>
         <div class="sidebar-nav">
             <div class="nav-section">
-                <span class="nav-label">Overview</span>
-                <a href="/dashboard" class="nav-item {% if page == 'dashboard' %}active{% endif %}">
+                <span class="nav-label">Workspace</span>
+                <a href="/dashboard" class="nav-item {% if page in ['dashboard', 'live', 'analytics'] %}active{% endif %}">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/>
                         <rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>
                     </svg>
-                    <span>Dashboard</span>
+                    <span>Overview</span>
                 </a>
-                <a href="/live" class="nav-item {% if page == 'live' %}active{% endif %}">
+                <a href="/deploy" class="nav-item {% if page in ['deploy', 'payload', 'listener', 'carrier'] %}active{% endif %}">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <circle cx="12" cy="12" r="10"/>
-                        <polygon points="10 8 16 12 10 16 10 8"/>
+                        <path d="M12 2v14"/><polyline points="6 10 12 16 18 10"/><path d="M4 22h16"/>
                     </svg>
-                    <span>Live</span>
-                    <span id="liveBadge" style="display:none;">LIVE</span>
+                    <span>Deploy</span>
                 </a>
-                <a href="/analytics" class="nav-item {% if page == 'analytics' %}active{% endif %}">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/>
-                        <line x1="6" y1="20" x2="6" y2="14"/>
-                    </svg>
-                    <span>Analytics</span>
-                </a>
-            </div>
-            <div class="nav-sep"></div>
-            <div class="nav-section">
-                <span class="nav-label">Data</span>
-                <a href="/captures" class="nav-item {% if page == 'captures' %}active{% endif %}">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/>
-                        <line x1="12" y1="4" x2="12" y2="20"/>
-                    </svg>
-                    <span>Captures</span>
-                </a>
-                <a href="/screenshots" class="nav-item {% if page == 'screenshots' %}active{% endif %}">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
-                        <circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>
-                    </svg>
-                    <span>Screenshots</span>
-                </a>
-                <a href="/sessions" class="nav-item {% if page == 'sessions' %}active{% endif %}">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/>
-                    </svg>
-                    <span>Sessions</span>
-                </a>
-            </div>
-            <div class="nav-sep"></div>
-            <div class="nav-section">
-                <span class="nav-label">Management</span>
-                <a href="/fleet" class="nav-item {% if page == 'fleet' %}active{% endif %}">
+                <a href="/fleet" class="nav-item {% if page in ['fleet', 'agents'] %}active{% endif %}">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
                     </svg>
                     <span>Fleet</span>
                 </a>
-            </div>
-            <div class="nav-sep"></div>
-            <div class="nav-section">
-                <span class="nav-label">System</span>
+                <a href="/captures" class="nav-item {% if page in ['captures', 'screenshots', 'sessions', 'harvest'] %}active{% endif %}">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/>
+                        <line x1="12" y1="4" x2="12" y2="20"/>
+                    </svg>
+                    <span>Data</span>
+                </a>
                 <a href="/settings" class="nav-item {% if page == 'settings' %}active{% endif %}">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <circle cx="12" cy="12" r="3"/>
@@ -127,6 +112,27 @@
     <!-- Main Content -->
     <main class="main-content">
         <div class="content-area">
+            {% if page in ['dashboard', 'live', 'analytics'] %}
+            <div class="tabs page-tabs">
+                <a href="/dashboard" class="tab {% if page == 'dashboard' %}active{% endif %}">Dashboard</a>
+                <a href="/live" class="tab {% if page == 'live' %}active{% endif %}">Live</a>
+                <a href="/analytics" class="tab {% if page == 'analytics' %}active{% endif %}">Analytics</a>
+            </div>
+            {% elif page in ['deploy', 'payload', 'listener', 'carrier'] %}
+            <div class="tabs page-tabs">
+                <a href="/deploy" class="tab {% if page == 'deploy' %}active{% endif %}">Deploy</a>
+                <a href="/payload" class="tab {% if page == 'payload' %}active{% endif %}">Advanced</a>
+                <a href="/listener" class="tab {% if page == 'listener' %}active{% endif %}">Server</a>
+                <a href="/carrier" class="tab {% if page == 'carrier' %}active{% endif %}">Carrier</a>
+            </div>
+            {% elif page in ['captures', 'screenshots', 'sessions', 'harvest'] %}
+            <div class="tabs page-tabs">
+                <a href="/captures" class="tab {% if page == 'captures' %}active{% endif %}">Captures</a>
+                <a href="/screenshots" class="tab {% if page == 'screenshots' %}active{% endif %}">Screenshots</a>
+                <a href="/sessions" class="tab {% if page == 'sessions' %}active{% endif %}">Sessions</a>
+                <a href="/harvest" class="tab {% if page == 'harvest' %}active{% endif %}">Harvest</a>
+            </div>
+            {% endif %}
             {% block content %}{% endblock %}
         </div>
     </main>
@@ -134,15 +140,20 @@
     <!-- Command Palette -->
     <div class="cmd-overlay" id="cmd-overlay">
         <div class="cmd-card">
-            <input type="text" class="cmd-input" id="cmd-input" placeholder="Search pages...">
+            <input type="text" class="cmd-input" id="cmd-input" placeholder="Search pages, agents, commands...">
             <div class="cmd-list" id="cmd-list">
                 <div class="cmd-item" data-href="/dashboard">Dashboard</div>
+                <div class="cmd-item" data-href="/deploy">Deploy Mission</div>
                 <div class="cmd-item" data-href="/live">Live</div>
                 <div class="cmd-item" data-href="/analytics">Analytics</div>
                 <div class="cmd-item" data-href="/captures">Captures</div>
                 <div class="cmd-item" data-href="/screenshots">Screenshots</div>
                 <div class="cmd-item" data-href="/sessions">Sessions</div>
+                <div class="cmd-item" data-href="/harvest">Harvest</div>
                 <div class="cmd-item" data-href="/fleet">Fleet</div>
+                <div class="cmd-item" data-href="/listener">Listener</div>
+                <div class="cmd-item" data-href="/payload">Payload Builder</div>
+                <div class="cmd-item" data-href="/carrier">Carrier Studio</div>
                 <div class="cmd-item" data-href="/settings">Settings</div>
             </div>
             <div class="cmd-footer">
@@ -152,11 +163,14 @@
             </div>
         </div>
     </div>
+
+    <div class="toast-container" id="toastContainer"></div>
     {% endblock %}
 
     <script src="/static/js/app.js"></script>
     <script src="/static/js/cmd-palette.js"></script>
     <script src="/static/js/ws-client.js"></script>
+    {% if user %}<script src="/static/js/alerts.js"></script>{% endif %}
     {% block scripts %}{% endblock %}
 </body>
 </html>

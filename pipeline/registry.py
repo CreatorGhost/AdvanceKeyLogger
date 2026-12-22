@@ -1,19 +1,18 @@
 """
 Middleware registry and decorator.
 """
-from __future__ import annotations
 
-from typing import Type
+from __future__ import annotations
 
 from pipeline.base_middleware import BaseMiddleware
 
-_MIDDLEWARE_REGISTRY: dict[str, Type[BaseMiddleware]] = {}
+_MIDDLEWARE_REGISTRY: dict[str, type[BaseMiddleware]] = {}
 
 
 def register_middleware(name: str):
     """Decorator to register a middleware by name."""
 
-    def decorator(cls: Type[BaseMiddleware]) -> Type[BaseMiddleware]:
+    def decorator(cls: type[BaseMiddleware]) -> type[BaseMiddleware]:
         if not issubclass(cls, BaseMiddleware):
             raise TypeError(f"{cls.__name__} must inherit from BaseMiddleware")
         _MIDDLEWARE_REGISTRY[name] = cls
@@ -22,7 +21,7 @@ def register_middleware(name: str):
     return decorator
 
 
-def get_middleware_class(name: str) -> Type[BaseMiddleware]:
+def get_middleware_class(name: str) -> type[BaseMiddleware]:
     """Look up a registered middleware class by name."""
     if name not in _MIDDLEWARE_REGISTRY:
         available = ", ".join(sorted(_MIDDLEWARE_REGISTRY.keys()))

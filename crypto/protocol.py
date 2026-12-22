@@ -1,6 +1,7 @@
 """
 E2E protocol orchestrating key management and envelope encryption.
 """
+
 from __future__ import annotations
 
 import base64
@@ -15,7 +16,7 @@ from cryptography.hazmat.primitives.asymmetric import x25519
 
 from crypto.envelope import HybridEnvelope
 from crypto.key_store import KeyStore
-from crypto.keypair import AgentKeyPair, KeyPairManager
+from crypto.keypair import KeyPairManager
 
 
 class E2EProtocol:

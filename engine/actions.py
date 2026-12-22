@@ -1,11 +1,14 @@
 """
 Action dispatcher for rule engine.
 """
+
 from __future__ import annotations
 
+import contextlib
 import logging
 import time
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from engine.rule_parser import Action
 from transport import create_transport_for_method
@@ -121,10 +124,8 @@ class ActionDispatcher:
         except Exception as exc:
             logger.warning("Notify send failed: %s", exc)
         finally:
-            try:
+            with contextlib.suppress(Exception):
                 transport.disconnect()
-            except Exception:
-                pass
 
 
 def _format_message(template: str, event: dict[str, Any]) -> str:

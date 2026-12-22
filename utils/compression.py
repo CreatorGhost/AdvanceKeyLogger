@@ -11,6 +11,7 @@ Usage:
     compressed = gzip_data(b"some data here")
     original = gunzip_data(compressed)
 """
+
 from __future__ import annotations
 
 import gzip

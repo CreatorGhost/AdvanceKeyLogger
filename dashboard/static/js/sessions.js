@@ -1,8 +1,19 @@
 /* ============================================================
-   Sessions Page JS — Vercel Design
+   Sessions Page JS — agent filter + URL state
    ============================================================ */
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
+    await populateAgents();
+    const params = new URLSearchParams(window.location.search);
+    const agent = params.get('agent_id') || '';
+    if (agent) {
+        const sel = document.getElementById('sessionAgentFilter');
+        if (!Array.from(sel.options).some(o => o.value === agent)) {
+            const opt = document.createElement('option');
+            opt.value = agent; opt.textContent = agent; sel.appendChild(opt);
+        }
+        sel.value = agent;
+    }
     loadSessions().catch(console.error);
     loadStats().catch(console.error);
 
@@ -11,8 +22,32 @@ document.addEventListener('DOMContentLoaded', () => {
         loadStats().catch(console.error);
     });
     document.getElementById('sessionStatus').addEventListener('change', () => loadSessions().catch(console.error));
-    document.getElementById('sessionLimit').addEventListener('change', () => loadSessions().catch(console.error));
+    document.getElementById('sessionLimit').addEventListener('change', onFilterChange);
+    document.getElementById('sessionAgentFilter').addEventListener('change', onFilterChange);
 });
+
+async function populateAgents() {
+    const select = document.getElementById('sessionAgentFilter');
+    if (!select) return;
+    const data = await apiFetch('/api/agents');
+    const ids = (data && data.agents) || [];
+    select.innerHTML = '<option value="">All Agents</option>' + ids.map(id => {
+        const div = document.createElement('div');
+        div.textContent = String(id);
+        return `<option value="${div.innerHTML}">${div.innerHTML}</option>`;
+    }).join('');
+}
+
+function onFilterChange() {
+    const params = new URLSearchParams();
+    const agent = document.getElementById('sessionAgentFilter').value;
+    const limit = document.getElementById('sessionLimit').value;
+    if (agent) params.set('agent_id', agent);
+    if (limit && limit !== '25') params.set('limit', limit);
+    const qs = params.toString();
+    history.replaceState(null, '', qs ? `?${qs}` : window.location.pathname);
+    loadSessions().catch(console.error);
+}
 
 async function loadStats() {
     const data = await apiFetch('/api/sessions/stats');
@@ -26,9 +61,10 @@ async function loadStats() {
 async function loadSessions() {
     const limit = document.getElementById('sessionLimit').value;
     const status = document.getElementById('sessionStatus').value;
-    let url = `/api/sessions?limit=${limit}`;
-    if (status) url += `&status=${status}`;
-
+    const agent = document.getElementById('sessionAgentFilter').value;
+    let url = `/api/sessions?limit=${encodeURIComponent(limit)}`;
+    if (status) url += `&status=${encodeURIComponent(status)}`;
+    if (agent) url += `&agent_id=${encodeURIComponent(agent)}`;
     const data = await apiFetch(url);
     if (data) renderSessions(data);
 }
@@ -36,7 +72,6 @@ async function loadSessions() {
 function renderSessions(data) {
     const grid = document.getElementById('sessionGrid');
     const badge = document.getElementById('sessionCountBadge');
-
     badge.textContent = data.sessions.length;
     grid.innerHTML = '';
 
@@ -64,7 +99,6 @@ function renderSessions(data) {
             window.location.href = `/sessions/${s.id}/replay`;
         });
 
-        // Thumbnail
         const img = document.createElement('img');
         img.className = 'screenshot-thumb';
         img.src = s.thumbnail_url || fallbackSrc;
@@ -72,7 +106,6 @@ function renderSessions(data) {
         img.loading = 'lazy';
         img.onerror = function () { this.src = fallbackSrc; };
 
-        // Meta
         const meta = document.createElement('div');
         meta.className = 'screenshot-meta';
 
@@ -84,7 +117,7 @@ function renderSessions(data) {
         const sizeSpan = document.createElement('span');
         sizeSpan.className = 'screenshot-size';
         const statusBadge = s.status === 'recording'
-            ? '<span style="color:var(--accent-green)">● REC</span>'
+            ? '<span style="color:var(--accent-hover)">● REC</span>'
             : `${s.frame_count || 0} frames · ${s.event_count || 0} events`;
         sizeSpan.innerHTML = statusBadge;
 

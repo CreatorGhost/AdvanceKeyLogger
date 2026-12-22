@@ -1,6 +1,7 @@
 """
 launchd integration for macOS.
 """
+
 from __future__ import annotations
 
 import logging
@@ -21,7 +22,9 @@ class LaunchdManager:
         plist_path.write_text(_render_plist(spec), encoding="utf-8")
         result = _run(["launchctl", "load", "-w", str(plist_path)], check=False)
         if result.returncode != 0:
-            logger.warning("launchctl load failed (rc=%d): %s", result.returncode, result.stderr.strip())
+            logger.warning(
+                "launchctl load failed (rc=%d): %s", result.returncode, result.stderr.strip()
+            )
             return f"Failed to load launchd agent at {plist_path}: {result.stderr.strip()}"
         return f"Installed launchd agent at {plist_path}"
 
@@ -29,7 +32,9 @@ class LaunchdManager:
         plist_path = _plist_path(spec.name)
         result = _run(["launchctl", "unload", "-w", str(plist_path)], check=False)
         if result.returncode != 0:
-            logger.warning("launchctl unload failed (rc=%d): %s", result.returncode, result.stderr.strip())
+            logger.warning(
+                "launchctl unload failed (rc=%d): %s", result.returncode, result.stderr.strip()
+            )
         if plist_path.exists():
             plist_path.unlink()
         return f"Uninstalled launchd agent {spec.name}"
@@ -38,7 +43,9 @@ class LaunchdManager:
         label = _label(spec.name)
         result = _run(["launchctl", "start", label], check=False)
         if result.returncode != 0:
-            logger.warning("launchctl start failed (rc=%d): %s", result.returncode, result.stderr.strip())
+            logger.warning(
+                "launchctl start failed (rc=%d): %s", result.returncode, result.stderr.strip()
+            )
             return f"Failed to start launchd agent {spec.name}: {result.stderr.strip()}"
         return f"Started launchd agent {spec.name}"
 
@@ -46,7 +53,9 @@ class LaunchdManager:
         label = _label(spec.name)
         result = _run(["launchctl", "stop", label], check=False)
         if result.returncode != 0:
-            logger.warning("launchctl stop failed (rc=%d): %s", result.returncode, result.stderr.strip())
+            logger.warning(
+                "launchctl stop failed (rc=%d): %s", result.returncode, result.stderr.strip()
+            )
             return f"Failed to stop launchd agent {spec.name}: {result.stderr.strip()}"
         return f"Stopped launchd agent {spec.name}"
 
@@ -54,10 +63,18 @@ class LaunchdManager:
         label = _label(spec.name)
         stop_result = _run(["launchctl", "stop", label], check=False)
         if stop_result.returncode != 0:
-            logger.warning("launchctl stop failed during restart (rc=%d): %s", stop_result.returncode, stop_result.stderr.strip())
+            logger.warning(
+                "launchctl stop failed during restart (rc=%d): %s",
+                stop_result.returncode,
+                stop_result.stderr.strip(),
+            )
         start_result = _run(["launchctl", "start", label], check=False)
         if start_result.returncode != 0:
-            logger.warning("launchctl start failed during restart (rc=%d): %s", start_result.returncode, start_result.stderr.strip())
+            logger.warning(
+                "launchctl start failed during restart (rc=%d): %s",
+                start_result.returncode,
+                start_result.stderr.strip(),
+            )
             return f"Failed to restart launchd agent {spec.name}: {start_result.stderr.strip()}"
         return f"Restarted launchd agent {spec.name}"
 
@@ -81,8 +98,7 @@ def _label(name: str) -> str:
 def _xml_escape(value: str) -> str:
     """Escape XML special characters in user-provided strings."""
     return (
-        value
-        .replace("&", "&amp;")
+        value.replace("&", "&amp;")
         .replace("<", "&lt;")
         .replace(">", "&gt;")
         .replace('"', "&quot;")

@@ -1,17 +1,53 @@
 /* ============================================================
-   Analytics Page JS — Vercel Design
+   Analytics Page JS — agent filter + crimson charts
    ============================================================ */
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
+    await populateAgents();
     loadAnalyticsData().catch(console.error);
+    const filter = document.getElementById('analyticsAgentFilter');
+    if (filter) filter.addEventListener('change', onFilterChange);
 });
 
+async function populateAgents() {
+    const select = document.getElementById('analyticsAgentFilter');
+    if (!select) return;
+    const data = await apiFetch('/api/agents');
+    const ids = (data && data.agents) || [];
+    const params = new URLSearchParams(window.location.search);
+    const current = params.get('agent_id') || '';
+    select.innerHTML = '<option value="">All Agents</option>' + ids.map(id => {
+        const div = document.createElement('div');
+        div.textContent = String(id);
+        return `<option value="${div.innerHTML}">${div.innerHTML}</option>`;
+    }).join('');
+    if (current) {
+        if (!Array.from(select.options).some(o => o.value === current)) {
+            const opt = document.createElement('option');
+            opt.value = current; opt.textContent = current; select.appendChild(opt);
+        }
+        select.value = current;
+    }
+}
+
+function onFilterChange() {
+    const agent = document.getElementById('analyticsAgentFilter').value;
+    const params = new URLSearchParams();
+    if (agent) params.set('agent_id', agent);
+    const qs = params.toString();
+    history.replaceState(null, '', qs ? `?${qs}` : window.location.pathname);
+    loadAnalyticsData().catch(console.error);
+}
+
 async function loadAnalyticsData() {
+    const filter = document.getElementById('analyticsAgentFilter');
+    const agent = filter ? filter.value : '';
+    const qs = agent ? `?agent_id=${encodeURIComponent(agent)}` : '';
     const [activity, summary] = await Promise.all([
-        apiFetch('/api/analytics/activity'),
-        apiFetch('/api/analytics/summary'),
+        apiFetch('/api/analytics/activity' + qs),
+        apiFetch('/api/analytics/summary' + qs),
     ]);
 
     if (activity) {
@@ -31,9 +67,7 @@ function renderAnalyticsStats(activity, summary) {
 
     const hourlyTotals = new Array(24).fill(0);
     for (const row of activity.heatmap) {
-        for (let h = 0; h < 24; h++) {
-            hourlyTotals[h] += row[h];
-        }
+        for (let h = 0; h < 24; h++) hourlyTotals[h] += row[h];
     }
     const peakHour = hourlyTotals.indexOf(Math.max(...hourlyTotals));
     const ph = peakHour % 12 || 12;
@@ -47,12 +81,9 @@ function renderAnalyticsStats(activity, summary) {
 
 function renderHeatmap(heatmap) {
     const container = document.getElementById('heatmapContainer');
-
     let maxVal = 1;
     for (const row of heatmap) {
-        for (const val of row) {
-            if (val > maxVal) maxVal = val;
-        }
+        for (const val of row) if (val > maxVal) maxVal = val;
     }
 
     let html = '<table class="heatmap-table"><thead><tr><th></th>';
@@ -81,14 +112,13 @@ function renderHeatmap(heatmap) {
         html += `<div style="width:16px;height:16px;border-radius:3px;background:${color}"></div>`;
     }
     html += '<span style="font-size:11px;color:var(--text-tertiary)">More</span></div>';
-
     container.innerHTML = html;
 }
 
 function getHeatColor(intensity) {
-    if (intensity === 0) return 'rgba(0, 112, 243, 0.04)';
-    const alpha = 0.15 + intensity * 0.75;
-    return `rgba(0, 112, 243, ${alpha.toFixed(2)})`;
+    if (intensity === 0) return 'rgba(255, 36, 66, 0.05)';
+    const alpha = 0.16 + intensity * 0.76;
+    return `rgba(255, 36, 66, ${alpha.toFixed(2)})`;
 }
 
 let hourlyChart = null;
@@ -96,41 +126,31 @@ let hourlyChart = null;
 function renderHourlyChart(heatmap) {
     const canvas = document.getElementById('hourlyChart');
     if (!canvas) return;
-
     const hourlyTotals = new Array(24).fill(0);
     for (const row of heatmap) {
-        for (let h = 0; h < 24; h++) {
-            hourlyTotals[h] += row[h];
-        }
+        for (let h = 0; h < 24; h++) hourlyTotals[h] += row[h];
     }
-
     const labels = hourlyTotals.map((_, i) => {
         const h = i % 12 || 12;
         return h + (i < 12 ? ' AM' : ' PM');
     });
-
+    const maxVal = Math.max(...hourlyTotals, 1);
     const chartData = {
         labels,
         datasets: [{
             label: 'Events',
             data: hourlyTotals,
-            backgroundColor: hourlyTotals.map((_, i) => {
-                const maxVal = Math.max(...hourlyTotals, 1);
-                const intensity = hourlyTotals[i] / maxVal;
-                return `rgba(0, 112, 243, ${(0.3 + intensity * 0.6).toFixed(2)})`;
-            }),
-            borderColor: '#0070F3',
+            backgroundColor: hourlyTotals.map(v => `rgba(255, 36, 66, ${(0.28 + (v / maxVal) * 0.65).toFixed(2)})`),
+            borderColor: '#ff2442',
             borderWidth: 1,
-            borderRadius: 4,
+            borderRadius: 5,
         }],
     };
-
     if (hourlyChart) {
         hourlyChart.data = chartData;
         hourlyChart.update();
         return;
     }
-
     hourlyChart = new Chart(canvas, {
         type: 'bar',
         data: chartData,
@@ -139,23 +159,9 @@ function renderHourlyChart(heatmap) {
             maintainAspectRatio: false,
             scales: {
                 x: { grid: { display: false } },
-                y: {
-                    beginAtZero: true,
-                    grid: { color: 'rgba(255,255,255,0.04)' },
-                },
+                y: { beginAtZero: true, grid: { color: 'rgba(255,255,255,0.05)' } },
             },
-            plugins: {
-                legend: { display: false },
-                tooltip: {
-                    backgroundColor: '#0A0A0A',
-                    borderColor: 'rgba(255,255,255,0.08)',
-                    borderWidth: 1,
-                    titleColor: '#EDEDED',
-                    bodyColor: '#888888',
-                    padding: 12,
-                    cornerRadius: 6,
-                },
-            },
+            plugins: { legend: { display: false } },
         },
     });
 }
@@ -165,46 +171,31 @@ let dailyChart = null;
 function renderDailyChart(heatmap) {
     const canvas = document.getElementById('dailyChart');
     if (!canvas) return;
-
     const dailyTotals = heatmap.map(row => row.reduce((a, b) => a + b, 0));
-    const colors = ['#0070F3', '#1A8CFF', '#4DA6FF', '#80BFFF', '#0070F3', '#1A8CFF', '#4DA6FF'];
-
+    const colors = ['#ff2442', '#ff5b70', '#ff8b9d', '#b37cff', '#3ddc97', '#f5a623', '#7aa2ff'];
     const chartData = {
         labels: DAYS,
         datasets: [{
             label: 'Events',
             data: dailyTotals,
-            backgroundColor: colors.map(c => c + '99'),
+            backgroundColor: colors.map(c => c + '88'),
             borderColor: colors,
             borderWidth: 2,
         }],
     };
-
     if (dailyChart) {
         dailyChart.data = chartData;
         dailyChart.update();
         return;
     }
-
     dailyChart = new Chart(canvas, {
         type: 'doughnut',
         data: chartData,
         options: {
             responsive: true,
             maintainAspectRatio: false,
-            cutout: '55%',
-            plugins: {
-                legend: { position: 'right' },
-                tooltip: {
-                    backgroundColor: '#0A0A0A',
-                    borderColor: 'rgba(255,255,255,0.08)',
-                    borderWidth: 1,
-                    titleColor: '#EDEDED',
-                    bodyColor: '#888888',
-                    padding: 12,
-                    cornerRadius: 6,
-                },
-            },
+            cutout: '60%',
+            plugins: { legend: { position: 'right' } },
         },
     });
 }

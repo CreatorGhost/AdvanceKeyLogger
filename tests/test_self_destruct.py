@@ -1,11 +1,8 @@
 """Tests for utils.self_destruct module."""
+
 from __future__ import annotations
 
-import os
-from pathlib import Path
 from unittest import mock
-
-import pytest
 
 from utils.self_destruct import (
     execute_self_destruct,
@@ -30,7 +27,7 @@ class TestSecureDeleteFile:
     def test_delete_with_wipe(self, tmp_path):
         f = tmp_path / "secret.txt"
         f.write_bytes(b"sensitive data 12345")
-        size = f.stat().st_size
+        assert f.stat().st_size > 0
         secure_delete_file(f, secure_wipe=True)
         assert not f.exists()
 
@@ -148,7 +145,9 @@ class TestExecuteSelfDestruct:
             mock.patch("utils.self_destruct.uninstall_service") as m_svc,
             mock.patch("utils.self_destruct.remove_program_directory") as m_prog,
         ):
-            execute_self_destruct(config, secure_wipe=True, remove_service=True, remove_program=True)
+            execute_self_destruct(
+                config, secure_wipe=True, remove_service=True, remove_program=True
+            )
 
             m_data.assert_called_once_with(str(tmp_path / "data"), secure_wipe=True)
             m_logs.assert_called_once_with(str(tmp_path / "logs" / "app.log"), secure_wipe=True)

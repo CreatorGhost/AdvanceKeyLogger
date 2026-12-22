@@ -7,6 +7,7 @@ than the PortAudio-based ``sounddevice`` library.
 
 Falls back gracefully when pyobjc is not installed (see AVFOUNDATION_AVAILABLE).
 """
+
 from __future__ import annotations
 
 import logging
@@ -20,8 +21,8 @@ AVFOUNDATION_AVAILABLE = False
 try:
     import AVFoundation
     from AVFoundation import (
-        AVAudioEngine,
         AVAudioCommonFormat,
+        AVAudioEngine,
     )
 
     AVFOUNDATION_AVAILABLE = True
@@ -62,15 +63,15 @@ class AVFoundationAudioBackend:
 
     def _record_with_engine(self, output_path: Path, duration: float) -> bool:
         """Use AVAudioEngine to capture from the default input node."""
-        import threading
         import time
 
         engine = AVAudioEngine.alloc().init()
         input_node = engine.inputNode()
-        hw_format = input_node.inputFormatForBus_(0)
+        input_node.inputFormatForBus_(0)
 
         # Request int16 PCM at our desired sample rate / channels
-        record_format = AVFoundation.AVAudioFormat.alloc().initWithCommonFormat_sampleRate_channels_interleaved_(
+        format_cls = AVFoundation.AVAudioFormat
+        record_format = format_cls.alloc().initWithCommonFormat_sampleRate_channels_interleaved_(
             AVAudioCommonFormat.AVAudioPCMFormatInt16,
             float(self._sample_rate),
             self._channels,
@@ -78,7 +79,6 @@ class AVFoundationAudioBackend:
         )
 
         collected_buffers: list[bytes] = []
-        done_event = threading.Event()
 
         def tap_block(buffer, when):
             # Extract int16 data from the buffer

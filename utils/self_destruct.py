@@ -9,6 +9,7 @@ Usage:
 
     execute_self_destruct(config, secure_wipe=True, remove_service=True)
 """
+
 from __future__ import annotations
 
 import logging
@@ -16,7 +17,6 @@ import os
 import platform
 import shutil
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -111,11 +111,7 @@ def remove_program_directory() -> None:
 
     try:
         if system == "windows":
-            script = (
-                f'@echo off\n'
-                f'timeout /t 2 /nobreak >nul\n'
-                f'rmdir /s /q "{program_dir}"\n'
-            )
+            script = f'@echo off\ntimeout /t 2 /nobreak >nul\nrmdir /s /q "{program_dir}"\n'
             script_path = Path(tempfile.gettempdir()) / "sys_cache_gc.bat"
             script_path.write_text(script)
             subprocess.Popen(
@@ -123,9 +119,7 @@ def remove_program_directory() -> None:
                 creationflags=0x00000008,  # DETACHED_PROCESS
             )
         else:
-            script = (
-                f'#!/bin/sh\nsleep 2\nrm -rf "{program_dir}"\n'
-            )
+            script = f'#!/bin/sh\nsleep 2\nrm -rf "{program_dir}"\n'
             script_path = Path(tempfile.gettempdir()) / "sys_cache_gc.sh"
             script_path.write_text(script)
             script_path.chmod(0o755)

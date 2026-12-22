@@ -7,6 +7,7 @@ Backend selection:
   - macOS with pyobjc-framework-Quartz → native CGEventTap backend
   - All other platforms / missing pyobjc  → pynput backend (default)
 """
+
 from __future__ import annotations
 
 import logging
@@ -25,7 +26,7 @@ _logger = logging.getLogger(__name__)
 _USE_NATIVE_MACOS = False
 if get_platform() == "darwin":
     try:
-        from capture.macos_mouse_backend import CGEventTapMouseBackend, QUARTZ_AVAILABLE
+        from capture.macos_mouse_backend import QUARTZ_AVAILABLE, CGEventTapMouseBackend
 
         if QUARTZ_AVAILABLE:
             _USE_NATIVE_MACOS = True

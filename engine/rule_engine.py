@@ -1,6 +1,7 @@
 """
 Rule engine: evaluates triggers and dispatches actions.
 """
+
 from __future__ import annotations
 
 import logging
@@ -63,9 +64,11 @@ class RuleEngine:
         for rule in rules:
             if not rule.enabled:
                 continue
-            if rule.cooldown_ms > 0:
-                if (time.time() - rule.last_triggered) * 1000 < rule.cooldown_ms:
-                    continue
+            if (
+                rule.cooldown_ms > 0
+                and (time.time() - rule.last_triggered) * 1000 < rule.cooldown_ms
+            ):
+                continue
 
             if not self._evaluate_rule(rule, event):
                 continue

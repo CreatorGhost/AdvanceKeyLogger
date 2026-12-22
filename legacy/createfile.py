@@ -2,10 +2,9 @@ import logging
 import threading
 from pathlib import Path
 
+from mailLogger import SendMail
 from PIL import ImageGrab
 from pynput.mouse import Listener
-
-from mailLogger import SendMail
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +49,7 @@ class ScreenshotReporter:
             key=lambda f: f.stat().st_mtime,
         )
         excess = len(files) - self.max_screenshots
-        for old_file in files[:max(0, excess)]:
+        for old_file in files[: max(0, excess)]:
             old_file.unlink()
 
     def on_click(self, x: int, y: int, button, pressed: bool) -> None:
@@ -69,8 +68,7 @@ class ScreenshotReporter:
             print("Mail Sent")
         except Exception:
             logger.exception(
-                "SendMail failed for directory '%s'; "
-                "skipping clean and continuing report loop",
+                "SendMail failed for directory '%s'; skipping clean and continuing report loop",
                 self.screenshot_dir,
             )
         else:

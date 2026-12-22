@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import json
 import logging
 import os
 import time
@@ -25,6 +27,16 @@ def _get_db_path(request: Request) -> Path:
     return Path("data/captures.db")
 
 
+def _get_screenshots_dir(request: Request) -> Path:
+    """Resolve the screenshots directory from the configured data dir."""
+    cfg = getattr(request.app.state, "config", None) or {}
+    if isinstance(cfg, dict):
+        general = cfg.get("general") or {}
+        if isinstance(general, dict) and general.get("data_dir"):
+            return Path(str(general["data_dir"])) / "screenshots"
+    return Path("data/screenshots")
+
+
 try:
     import psutil
 
@@ -45,7 +57,7 @@ _STORAGE_CACHE_TTL = 30.0
 def _calc_storage_cached() -> int:
     now = time.time()
     if now - _storage_cache["ts"] < _STORAGE_CACHE_TTL:
-        return _storage_cache["value"]
+        return int(_storage_cache["value"])
     data_dir = Path("data")
     if data_dir.exists():
         total = sum(f.stat().st_size for f in data_dir.rglob("*") if f.is_file())
@@ -54,6 +66,7 @@ def _calc_storage_cached() -> int:
     _storage_cache["value"] = total
     _storage_cache["ts"] = now
     return total
+
 
 # Allowed capture types for whitelisting
 _ALLOWED_CAPTURE_TYPES = {
@@ -111,14 +124,13 @@ async def system_status(request: Request) -> dict[str, Any]:
             if not db_path.exists():
                 return 0, 0
             from storage.sqlite_storage import SQLiteStorage
+
             with SQLiteStorage(str(db_path)) as db:
                 return db.count_pending(), db.count_total()
         return db.count_pending(), db.count_total()
 
-    try:
+    with contextlib.suppress(Exception):
         pending_count, total_count = await asyncio.to_thread(_query_counts)
-    except Exception:
-        pass
 
     return {
         "uptime": f"{hours}h {minutes}m {seconds}s",
@@ -145,6 +157,7 @@ async def system_status(request: Request) -> dict[str, Any]:
 async def list_captures(
     request: Request,
     capture_type: str | None = Query(None),
+    agent_id: str | None = Query(None),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
 ) -> dict[str, Any]:
@@ -164,35 +177,61 @@ async def list_captures(
         close_after = False
         if db is None:
             from storage.sqlite_storage import SQLiteStorage
+
             db = SQLiteStorage(str(db_path))
             close_after = True
         try:
-            where_clause = " WHERE type = ?" if capture_type else ""
-            params: list[Any] = [capture_type] if capture_type else []
-            count_rows = db.execute_query(
-                f"SELECT COUNT(*) FROM captures{where_clause}", params
-            )
+            clauses: list[str] = []
+            params: list[Any] = []
+            if capture_type:
+                clauses.append("type = ?")
+                params.append(capture_type)
+            if agent_id:
+                clauses.append("agent_id = ?")
+                params.append(agent_id)
+            where_clause = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+            count_rows = db.execute_query(f"SELECT COUNT(*) FROM captures{where_clause}", params)
             total_c = int(count_rows[0][0]) if count_rows else 0
             rows = db.execute_query(
-                "SELECT id, type, data, timestamp, sent "
+                "SELECT id, type, data, timestamp, sent, agent_id "
                 f"FROM captures{where_clause} "
                 "ORDER BY timestamp DESC LIMIT ? OFFSET ?",
                 [*params, limit, offset],
             )
             items_out: list[dict[str, Any]] = []
             for row in rows:
-                row_id, row_type, data_val, row_timestamp, sent = row
-                item = {
+                row_id, row_type, data_val, row_timestamp, sent, row_agent = row
+                data_text = data_val[:500] if isinstance(data_val, str) else str(data_val)[:500]
+                window_title = ""
+                window_app = ""
+                if isinstance(data_val, str):
+                    stripped = data_val.strip()
+                    if stripped.startswith("{") and stripped.endswith("}"):
+                        try:
+                            parsed = json.loads(stripped)
+                        except (json.JSONDecodeError, TypeError):
+                            parsed = None
+                        if (
+                            isinstance(parsed, dict)
+                            and "text" in parsed
+                            and ("window_title" in parsed or "window_app" in parsed)
+                        ):
+                            data_text = str(parsed.get("text", ""))[:500]
+                            window_title = str(parsed.get("window_title", ""))
+                            window_app = str(parsed.get("window_app", ""))
+                item: dict[str, Any] = {
                     "id": row_id,
                     "capture_type": row_type,
-                    "data": (data_val[:500] if isinstance(data_val, str) else str(data_val)[:500]),
+                    "data": data_text,
                     "timestamp": (
-                        datetime.fromtimestamp(row_timestamp).isoformat()
-                        if row_timestamp
-                        else None
+                        datetime.fromtimestamp(row_timestamp).isoformat() if row_timestamp else None
                     ),
                     "status": "sent" if sent else "pending",
+                    "agent_id": row_agent or "",
                 }
+                if window_title or window_app:
+                    item["window_title"] = window_title
+                    item["window_app"] = window_app
                 items_out.append(item)
             return total_c, items_out
         finally:
@@ -211,21 +250,50 @@ async def list_captures(
 @api_router.get("/screenshots")
 async def list_screenshots(
     request: Request,
+    agent_id: str | None = Query(None),
     limit: int = Query(20, ge=1, le=100),
 ) -> dict[str, Any]:
     """List available screenshots."""
     _require_api_auth(request)
 
     def _list_screenshots_sync() -> dict[str, Any]:
-        screenshot_dir = Path("data/screenshots")
+        screenshot_dir = _get_screenshots_dir(request)
         if not screenshot_dir.exists():
             return {"screenshots": [], "total": 0}
+
+        agent_map: dict[str, str] = {}
+        db_path = _get_db_path(request)
+        if db_path.exists():
+            db = getattr(request.app.state, "sqlite_storage", None)
+            close_after = False
+            if db is None:
+                from storage.sqlite_storage import SQLiteStorage
+
+                db = SQLiteStorage(str(db_path))
+                close_after = True
+            try:
+                rows = db.execute_query(
+                    "SELECT file_path, agent_id FROM captures "
+                    "WHERE type = 'screenshot' AND file_path != ''"
+                )
+                for row in rows:
+                    fp, aid = row
+                    if fp:
+                        filename = Path(str(fp).replace("\\", "/")).name
+                        agent_map[filename] = str(aid or "")
+            except Exception:
+                logger.debug("Failed to load screenshot agent map", exc_info=True)
+            finally:
+                if close_after:
+                    db.close()
 
         files = sorted(
             screenshot_dir.glob("*.png"),
             key=lambda f: f.stat().st_mtime,
             reverse=True,
         )
+        if agent_id:
+            files = [f for f in files if agent_map.get(f.name) == agent_id]
         total = len(files)
         files = files[:limit]
 
@@ -239,6 +307,7 @@ async def list_screenshots(
                     "size_bytes": stat.st_size,
                     "size_kb": round(stat.st_size / 1024, 1),
                     "timestamp": datetime.fromtimestamp(stat.st_mtime).isoformat(),
+                    "agent_id": agent_map.get(f.name, ""),
                 }
             )
 
@@ -255,19 +324,19 @@ async def get_screenshot(request: Request, filename: str) -> Any:
     def _resolve_screenshot_path() -> Path:
         """Resolve and validate the screenshot path (sync filesystem I/O)."""
         # Define the allowed screenshots directory (resolve to absolute path)
-        screenshots_dir = Path("data/screenshots").resolve()
+        screenshots_dir = _get_screenshots_dir(request).resolve()
 
         # Construct the requested path and resolve it
         try:
             requested_path = (screenshots_dir / filename).resolve()
         except (ValueError, OSError):
-            raise HTTPException(status_code=400, detail="Invalid filename")
+            raise HTTPException(status_code=400, detail="Invalid filename") from None
 
         # Security check: ensure resolved path is within screenshots directory
         try:
             requested_path.relative_to(screenshots_dir)
         except ValueError:
-            raise HTTPException(status_code=400, detail="Invalid filename")
+            raise HTTPException(status_code=400, detail="Invalid filename") from None
 
         # Additional checks for safety — reject symlinks to prevent traversal via symlink
         if not requested_path.exists():
@@ -289,7 +358,10 @@ async def get_screenshot(request: Request, filename: str) -> Any:
 
 
 @api_router.get("/analytics/activity")
-async def activity_data(request: Request) -> dict[str, Any]:
+async def activity_data(
+    request: Request,
+    agent_id: str | None = Query(None),
+) -> dict[str, Any]:
     """Activity heatmap data (hour x day-of-week)."""
     _require_api_auth(request)
 
@@ -307,10 +379,11 @@ async def activity_data(request: Request) -> dict[str, Any]:
         close_after = False
         if db is None:
             from storage.sqlite_storage import SQLiteStorage
+
             db = SQLiteStorage(str(db_path))
             close_after = True
         try:
-            rows = db.get_pending(limit=10000)
+            rows = db.get_pending(limit=10000, agent_id=agent_id)
             for row in rows:
                 t += 1
                 ts_val = row.get("timestamp")
@@ -334,7 +407,10 @@ async def activity_data(request: Request) -> dict[str, Any]:
 
 
 @api_router.get("/analytics/summary")
-async def analytics_summary(request: Request) -> dict[str, Any]:
+async def analytics_summary(
+    request: Request,
+    agent_id: str | None = Query(None),
+) -> dict[str, Any]:
     """Summary analytics."""
     _require_api_auth(request)
 
@@ -355,19 +431,38 @@ async def analytics_summary(request: Request) -> dict[str, Any]:
         close_after = False
         if db is None:
             from storage.sqlite_storage import SQLiteStorage
+
             db = SQLiteStorage(str(db_path))
             close_after = True
         try:
-            stats["total_captures"] = db.count_total()
-            stats["pending"] = db.count_pending()
+            if agent_id:
+                stats["total_captures"] = db.count_captures(agent_id=agent_id)
+                pending_rows = db.execute_query(
+                    "SELECT COUNT(*) FROM captures WHERE sent = 0 AND agent_id = ?",
+                    (agent_id,),
+                )
+                stats["pending"] = int(pending_rows[0][0]) if pending_rows else 0
+            else:
+                stats["total_captures"] = db.count_total()
+                stats["pending"] = db.count_pending()
             stats["sent"] = stats["total_captures"] - stats["pending"]
+            type_rows = db.execute_query(
+                "SELECT type, COUNT(*) FROM captures"
+                + (" WHERE agent_id = ?" if agent_id else "")
+                + " GROUP BY type",
+                (agent_id,) if agent_id else (),
+            )
+            stats["capture_types"] = {str(t): int(c) for t, c in type_rows}
         finally:
             if close_after:
                 db.close()
         stats["db_size_mb"] = round(db_path.stat().st_size / 1024 / 1024, 2)
-        screenshot_dir = Path("data/screenshots")
-        if screenshot_dir.exists():
-            stats["screenshots_count"] = len(list(screenshot_dir.glob("*.png")))
+        if agent_id:
+            stats["screenshots_count"] = int(stats["capture_types"].get("screenshot", 0))
+        else:
+            screenshot_dir = Path("data/screenshots")
+            if screenshot_dir.exists():
+                stats["screenshots_count"] = len(list(screenshot_dir.glob("*.png")))
 
     try:
         await asyncio.to_thread(_build_summary)
@@ -375,6 +470,57 @@ async def analytics_summary(request: Request) -> dict[str, Any]:
         logger.warning("Failed to load analytics summary from storage", exc_info=True)
 
     return stats
+
+
+@api_router.get("/agents")
+async def list_agents(request: Request) -> dict[str, Any]:
+    """Return distinct agent ids from captures and fleet state."""
+    _require_api_auth(request)
+    ids: set[str] = set()
+    details: list[dict[str, Any]] = []
+
+    db_path = _get_db_path(request)
+    if db_path.exists():
+
+        def _capture_agents() -> list[str]:
+            db = getattr(request.app.state, "sqlite_storage", None)
+            close_after = False
+            if db is None:
+                from storage.sqlite_storage import SQLiteStorage
+
+                db = SQLiteStorage(str(db_path))
+                close_after = True
+            try:
+                return db.get_distinct_agents()
+            finally:
+                if close_after:
+                    db.close()
+
+        try:
+            capture_agents = await asyncio.to_thread(_capture_agents)
+            for aid in capture_agents:
+                ids.add(aid)
+                details.append({"agent_id": aid, "source": "captures"})
+        except Exception:
+            logger.debug("Failed to load capture agents", exc_info=True)
+
+    controller = getattr(request.app.state, "fleet_controller", None)
+    if controller is not None:
+        for agent in controller.get_all_agents():
+            ids.add(agent.agent_id)
+            details.append(
+                {
+                    "agent_id": agent.agent_id,
+                    "source": "fleet",
+                    "hostname": agent.hostname,
+                    "platform": agent.platform,
+                    "status": agent.status.name,
+                    "campaign": agent.campaign,
+                    "payload_id": agent.payload_id,
+                }
+            )
+
+    return {"agents": sorted(ids), "details": details}
 
 
 _SENSITIVE_CONFIG_KEYS = {"jwt_secret", "secret_key", "password", "api_key", "token", "private_key"}
@@ -405,10 +551,13 @@ def _redact_sensitive(obj: Any, _depth: int = 0) -> Any:
     if _depth > 10:
         return obj
     if isinstance(obj, dict):
-        return {
-            k: ("***REDACTED***" if any(s in k.lower() for s in _SENSITIVE_CONFIG_KEYS) else _redact_sensitive(v, _depth + 1))
-            for k, v in obj.items()
-        }
+        result = {}
+        for k, v in obj.items():
+            if any(s in k.lower() for s in _SENSITIVE_CONFIG_KEYS):
+                result[k] = "***REDACTED***"
+            else:
+                result[k] = _redact_sensitive(v, _depth + 1)
+        return result
     if isinstance(obj, list):
         return [_redact_sensitive(item, _depth + 1) for item in obj]
     return obj
@@ -439,12 +588,12 @@ async def list_modules(request: Request) -> dict[str, Any]:
     try:
         from transport import _TRANSPORT_REGISTRY
 
-        for name, cls in _TRANSPORT_REGISTRY.items():
+        for name, transport_cls in _TRANSPORT_REGISTRY.items():
             transport_modules.append(
                 {
                     "name": name,
-                    "class": cls.__name__,
-                    "module": cls.__module__,
+                    "class": transport_cls.__name__,
+                    "module": transport_cls.__module__,
                 }
             )
     except Exception:

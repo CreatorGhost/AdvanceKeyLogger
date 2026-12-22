@@ -22,6 +22,7 @@ Usage::
     encoded = proto.encode(msg)
     decoded = proto.decode(encoded)
 """
+
 from __future__ import annotations
 
 import base64
@@ -35,7 +36,7 @@ import random
 import secrets
 import time
 import zlib
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -43,12 +44,12 @@ logger = logging.getLogger(__name__)
 
 
 class MessageType(str, enum.Enum):
-    BEACON = "b"       # heartbeat / registration
-    COMMAND = "c"       # controller → agent
-    RESPONSE = "r"      # agent → controller
-    EXFIL = "x"         # data exfiltration chunk
-    ACK = "a"           # acknowledgment
-    NOOP = "n"          # no operation (keep-alive)
+    BEACON = "b"  # heartbeat / registration
+    COMMAND = "c"  # controller → agent
+    RESPONSE = "r"  # agent → controller
+    EXFIL = "x"  # data exfiltration chunk
+    ACK = "a"  # acknowledgment
+    NOOP = "n"  # no operation (keep-alive)
 
 
 @dataclass
@@ -99,9 +100,10 @@ class C2Protocol:
         # Compress
         compressed = zlib.compress(json_bytes, level=6)
 
-        # Encrypt if key is available
+        # Encrypt if key is available. Use the generic protocol AAD so the
+        # receiver can authenticate before parsing message fields.
         if self._key:
-            encrypted = self._encrypt(compressed, message)
+            encrypted = self._encrypt(compressed, None)
         else:
             # No encryption key — add HMAC for integrity using a derived auth key
             logger.warning("C2 message sent without encryption (no shared_key)")
@@ -155,8 +157,11 @@ class C2Protocol:
         try:
             from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+            key = self._key
+            if key is None:
+                raise ValueError("shared_key is required for encryption")
             nonce = os.urandom(12)
-            aes = AESGCM(self._key)
+            aes = AESGCM(key)
             # Bind ciphertext to message context via AAD
             aad = self._build_aad(message)
             ciphertext = aes.encrypt(nonce, plaintext, aad)
@@ -176,9 +181,12 @@ class C2Protocol:
         try:
             from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+            key = self._key
+            if key is None:
+                raise ValueError("shared_key is required for decryption")
             nonce = data[:12]
             ciphertext = data[12:]
-            aes = AESGCM(self._key)
+            aes = AESGCM(key)
             # Try with empty AAD first (for backwards compatibility),
             # then with None for legacy messages
             try:
@@ -200,14 +208,14 @@ class C2Protocol:
         """Build Additional Authenticated Data from message context."""
         if message is None:
             return b"c2-protocol-v1"
-        return f"c2-protocol-v1|{message.msg_type.value}|{message.agent_id}".encode("utf-8")
+        return f"c2-protocol-v1|{message.msg_type.value}|{message.agent_id}".encode()
 
     # ── Chunking for size-limited channels ───────────────────────────
 
     @staticmethod
     def chunk_data(data: bytes, chunk_size: int = 200) -> list[bytes]:
         """Split data into chunks suitable for DNS queries (max ~253 bytes per label)."""
-        return [data[i:i + chunk_size] for i in range(0, len(data), chunk_size)]
+        return [data[i : i + chunk_size] for i in range(0, len(data), chunk_size)]
 
     @staticmethod
     def reassemble_chunks(chunks: list[bytes]) -> bytes:

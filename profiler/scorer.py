@@ -1,10 +1,10 @@
 """
 Compute productivity metrics from application sessions.
 """
+
 from __future__ import annotations
 
-import math
-from datetime import datetime, timedelta, date
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from profiler.models import AppSession, DailyProfile, FocusSession
@@ -49,7 +49,9 @@ class ProductivityScorer:
         category_totals: dict[str, float] = {}
 
         for session in daily_sessions:
-            app_totals[session.app_name] = app_totals.get(session.app_name, 0.0) + session.duration_sec
+            app_totals[session.app_name] = (
+                app_totals.get(session.app_name, 0.0) + session.duration_sec
+            )
             category_totals[session.category] = (
                 category_totals.get(session.category, 0.0) + session.duration_sec
             )
@@ -80,9 +82,7 @@ class ProductivityScorer:
         max_possible_score = (total_active_seconds / 60.0) * 3.0 if total_active_seconds else 0.0
 
         context_switch_count = sum(
-            1
-            for ts in context_switches
-            if _same_day(datetime.fromtimestamp(ts), day)
+            1 for ts in context_switches if _same_day(datetime.fromtimestamp(ts), day)
         )
         active_hours = total_active_seconds / 3600.0 if total_active_seconds else 0.0
         context_switches_per_hour = _safe_ratio(context_switch_count, active_hours)
@@ -99,9 +99,7 @@ class ProductivityScorer:
             for name, seconds in sorted(app_totals.items(), key=lambda item: item[1], reverse=True)
         ][: self.top_n]
 
-        peak_window = _peak_productivity_window(
-            daily_sessions, day, self.productive_categories
-        )
+        peak_window = _peak_productivity_window(daily_sessions, day, self.productive_categories)
 
         daily_idle_gaps = _idle_gaps_for_day(idle_gaps, day)
 

@@ -16,6 +16,7 @@ Usage::
     pid_path = cloak.get_pid_path()        # innocuous PID path
     data_dir = cloak.get_data_dir()        # innocuous data directory
 """
+
 from __future__ import annotations
 
 import ctypes
@@ -23,10 +24,10 @@ import logging
 import os
 import platform
 import stat
-import time
-from contextlib import contextmanager
+from collections.abc import Generator
+from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import Any, Generator
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +56,8 @@ _DEFAULT_PATHS: dict[str, dict[str, str]] = {
     "windows": {
         "data_dir": os.path.join(
             os.environ.get("LOCALAPPDATA", "C:\\Users\\Public"),
-            "Microsoft", "CLR_v4.0",
+            "Microsoft",
+            "CLR_v4.0",
         ),
         "pid_file": os.path.join(
             os.environ.get("TEMP", "C:\\Windows\\Temp"),
@@ -64,11 +66,15 @@ _DEFAULT_PATHS: dict[str, dict[str, str]] = {
         "log_file": "",
         "key_store": os.path.join(
             os.environ.get("LOCALAPPDATA", "C:\\Users\\Public"),
-            "Microsoft", "Crypto", "Keys",
+            "Microsoft",
+            "Crypto",
+            "Keys",
         ),
         "config_dir": os.path.join(
             os.environ.get("LOCALAPPDATA", "C:\\Users\\Public"),
-            "Microsoft", "CLR_v4.0", "config",
+            "Microsoft",
+            "CLR_v4.0",
+            "config",
         ),
     },
 }
@@ -93,10 +99,7 @@ class FileSystemCloak:
         # Custom path overrides (empty string = use platform default)
         custom = cfg.get("custom_paths", {}) or {}
         defaults = _DEFAULT_PATHS.get(self._platform, _DEFAULT_PATHS["linux"])
-        self._paths = {
-            key: str(custom.get(key, "")).strip() or defaults[key]
-            for key in defaults
-        }
+        self._paths = {key: str(custom.get(key, "")).strip() or defaults[key] for key in defaults}
         self._applied = False
 
     # ── Public API ───────────────────────────────────────────────────
@@ -171,10 +174,8 @@ class FileSystemCloak:
         yield
 
         if original_stat is not None:
-            try:
+            with suppress(OSError):
                 os.utime(str(p), times=original_stat)
-            except OSError:
-                pass
 
     # ── File/directory hiding ────────────────────────────────────────
 

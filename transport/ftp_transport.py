@@ -3,6 +3,7 @@ FTP transport using ftplib.
 
 Uploads report bytes to an FTP server.
 """
+
 from __future__ import annotations
 
 import io

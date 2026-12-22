@@ -23,8 +23,9 @@ import statistics
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from enum import Enum
-from typing import Any, Callable
+from typing import Any
 from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
@@ -43,8 +44,13 @@ class ConnectionStatus:
     """Snapshot of the current connectivity state."""
 
     __slots__ = (
-        "online", "network_type", "latency_ms", "jitter_ms",
-        "bandwidth_bps", "backpressure", "timestamp",
+        "online",
+        "network_type",
+        "latency_ms",
+        "jitter_ms",
+        "bandwidth_bps",
+        "backpressure",
+        "timestamp",
     )
 
     def __init__(self) -> None:
@@ -208,8 +214,7 @@ class ConnectivityMonitor:
             self._bandwidth_history.append(bps)
             with self._lock:
                 self._status.bandwidth_bps = (
-                    statistics.mean(self._bandwidth_history)
-                    if self._bandwidth_history else 0.0
+                    statistics.mean(self._bandwidth_history) if self._bandwidth_history else 0.0
                 )
 
     def check_backpressure(self, db_path: str | None = None) -> bool:
@@ -287,7 +292,7 @@ class ConnectivityMonitor:
             sock.connect((self._probe_host, self._probe_port))
             elapsed = (time.monotonic() - start) * 1000  # ms
             return elapsed
-        except (OSError, socket.timeout):
+        except (TimeoutError, OSError):
             return -1.0
         finally:
             if sock is not None:

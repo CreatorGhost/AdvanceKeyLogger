@@ -13,6 +13,7 @@ Usage::
         method: "header"  # header | cookie | param | body
         shared_key: "hex-encoded-32-byte-key"
 """
+
 from __future__ import annotations
 
 import logging
@@ -31,7 +32,7 @@ class HTTPSCovertTransport(BaseTransport):
     def __init__(self, config: dict[str, Any]) -> None:
         super().__init__(config)
         self._config = config
-        self._channel = None
+        self._channel: Any = None
 
     def connect(self) -> None:
         """Connect the HTTPS covert channel transport.
@@ -39,6 +40,7 @@ class HTTPSCovertTransport(BaseTransport):
         Raises on failure, matching ``BaseTransport.connect() -> None``.
         """
         from c2.https_covert import HTTPSCovertChannel
+
         self._channel = HTTPSCovertChannel(self._config)
         self._connected = True
 
@@ -56,7 +58,7 @@ class HTTPSCovertTransport(BaseTransport):
 
         try:
             data_type = (metadata or {}).get("content_type", "application/octet-stream")
-            return self._channel.send_data(data, data_type=data_type)
+            return bool(self._channel.send_data(data, data_type=data_type))
         except Exception as exc:
             logger.debug("HTTPS covert send failed: %s", exc)
             return False

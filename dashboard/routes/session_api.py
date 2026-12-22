@@ -7,10 +7,11 @@ serving frame images, and controlling recording.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
@@ -56,16 +57,30 @@ def _get_store(request: Request):
 # Session listing
 # ------------------------------------------------------------------
 
+
 @session_api_router.get("")
 def list_sessions(
     request: Request,
     limit: int = Query(default=50, ge=1, le=200),
     status: str | None = Query(default=None),
+    agent_id: str | None = Query(default=None),
 ) -> dict[str, Any]:
     """List recorded sessions, newest first."""
     _require_auth(request)
     store = _get_store(request)
     sessions = store.list_sessions(limit=limit, status=status)
+    if agent_id:
+        filtered = []
+        for session in sessions:
+            meta = session.get("metadata")
+            if isinstance(meta, str):
+                try:
+                    meta = json.loads(meta)
+                except (json.JSONDecodeError, TypeError):
+                    meta = {}
+            if isinstance(meta, dict) and str(meta.get("agent_id", "")) == agent_id:
+                filtered.append(session)
+        sessions = filtered
 
     # Enrich with thumbnail URL
     for s in sessions:
@@ -82,7 +97,7 @@ def session_stats(request: Request) -> dict[str, Any]:
     """Return aggregate recording statistics."""
     _require_auth(request)
     store = _get_store(request)
-    return store.get_stats()
+    return cast(dict[str, Any], store.get_stats())
 
 
 # NOTE: Fixed-path routes MUST be registered BEFORE parameterized routes.
@@ -95,12 +110,13 @@ def recorder_status(request: Request) -> dict[str, Any]:
     recorder = getattr(request.app.state, "session_recorder", None)
     if recorder is None:
         return {"enabled": False, "recording": False}
-    return recorder.get_status()
+    return cast(dict[str, Any], recorder.get_status())
 
 
 # ------------------------------------------------------------------
 # Single session detail
 # ------------------------------------------------------------------
+
 
 @session_api_router.get("/{session_id}")
 def get_session(request: Request, session_id: str) -> dict[str, Any]:
@@ -111,7 +127,7 @@ def get_session(request: Request, session_id: str) -> dict[str, Any]:
     session = store.get_session(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
-    return session
+    return cast(dict[str, Any], session)
 
 
 @session_api_router.get("/{session_id}/timeline")
@@ -123,7 +139,7 @@ def get_timeline(request: Request, session_id: str) -> dict[str, Any]:
     _require_auth(request)
     _validate_session_id(session_id)
     store = _get_store(request)
-    timeline = store.get_timeline(session_id)
+    timeline = cast(dict[str, Any], store.get_timeline(session_id))
     if not timeline:
         raise HTTPException(status_code=404, detail="Session not found")
 
@@ -137,6 +153,7 @@ def get_timeline(request: Request, session_id: str) -> dict[str, Any]:
 # ------------------------------------------------------------------
 # Frame serving
 # ------------------------------------------------------------------
+
 
 @session_api_router.get("/{session_id}/frames/{frame_id}")
 def get_frame(request: Request, session_id: str, frame_id: int) -> FileResponse:
@@ -196,6 +213,7 @@ def get_frame(request: Request, session_id: str, frame_id: int) -> FileResponse:
 # Events
 # ------------------------------------------------------------------
 
+
 @session_api_router.get("/{session_id}/events")
 def get_events(
     request: Request,
@@ -213,6 +231,7 @@ def get_events(
 # ------------------------------------------------------------------
 # Recording control
 # ------------------------------------------------------------------
+
 
 @session_api_router.post("/start")
 def start_recording(request: Request) -> dict[str, Any]:
@@ -248,6 +267,7 @@ def stop_recording(request: Request) -> dict[str, Any]:
 # ------------------------------------------------------------------
 # Deletion
 # ------------------------------------------------------------------
+
 
 @session_api_router.delete("/{session_id}")
 def delete_session(request: Request, session_id: str) -> dict[str, Any]:

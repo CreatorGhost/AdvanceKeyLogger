@@ -41,7 +41,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
-from typing import Any, Optional
+from typing import Any
 
 from pipeline.base_middleware import BaseMiddleware, CaptureEvent
 from pipeline.context import PipelineContext
@@ -55,23 +55,18 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 _BUILTIN_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    ("email", re.compile(
-        r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b"
-    )),
-    ("credit_card", re.compile(
-        r"\b(?:\d[ \-]*?){13,19}\b"
-    )),
-    ("ssn", re.compile(
-        r"\b\d{3}[\- ]?\d{2}[\- ]?\d{4}\b"
-    )),
-    ("phone", re.compile(
-        r"(?:\+\d{1,3}[\s\-]?|\b)\(?(?:\d{2,4})\)[\s\-]?\d{3,4}[\s\-]?\d{3,4}\b"
-        r"|"
-        r"\+\d{1,3}[\s\-]?\d{2,4}[\s\-]?\d{3,4}[\s\-]?\d{3,4}\b"
-    )),
-    ("ipv4", re.compile(
-        r"\b(?:\d{1,3}\.){3}\d{1,3}\b"
-    )),
+    ("email", re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")),
+    ("credit_card", re.compile(r"\b(?:\d[ \-]*?){13,19}\b")),
+    ("ssn", re.compile(r"\b\d{3}[\- ]?\d{2}[\- ]?\d{4}\b")),
+    (
+        "phone",
+        re.compile(
+            r"(?:\+\d{1,3}[\s\-]?|\b)\(?(?:\d{2,4})\)[\s\-]?\d{3,4}[\s\-]?\d{3,4}\b"
+            r"|"
+            r"\+\d{1,3}[\s\-]?\d{2,4}[\s\-]?\d{3,4}[\s\-]?\d{3,4}\b"
+        ),
+    ),
+    ("ipv4", re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")),
 ]
 
 
@@ -94,6 +89,7 @@ def _luhn_check(digits: str) -> bool:
 # ---------------------------------------------------------------------------
 # Redaction strategies
 # ---------------------------------------------------------------------------
+
 
 def _mask(match_text: str, _pii_type: str) -> str:
     """Replace with asterisks, preserving first/last char if long enough."""
@@ -127,6 +123,7 @@ _STRATEGIES = {
 # ---------------------------------------------------------------------------
 # Middleware
 # ---------------------------------------------------------------------------
+
 
 @register_middleware("anonymizer")
 class AnonymizerMiddleware(BaseMiddleware):
@@ -167,7 +164,7 @@ class AnonymizerMiddleware(BaseMiddleware):
         self,
         event: CaptureEvent,
         context: PipelineContext,
-    ) -> Optional[CaptureEvent]:
+    ) -> CaptureEvent | None:
         redacted_count = 0
 
         for field_path in self._fields:
@@ -193,6 +190,7 @@ class AnonymizerMiddleware(BaseMiddleware):
         count = 0
 
         for pii_type, pattern in self._patterns:
+
             def _replace(m: re.Match[str], _type: str = pii_type) -> str:
                 nonlocal count
                 matched = m.group(0)
@@ -217,6 +215,7 @@ class AnonymizerMiddleware(BaseMiddleware):
 # ---------------------------------------------------------------------------
 # Nested field access helpers
 # ---------------------------------------------------------------------------
+
 
 def _get_nested(d: dict[str, Any], path: str) -> Any:
     """Get a value from a nested dict using dot notation."""

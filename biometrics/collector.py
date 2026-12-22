@@ -1,6 +1,7 @@
 """
 BiometricsCollector captures key down/up timing pairs.
 """
+
 from __future__ import annotations
 
 import threading

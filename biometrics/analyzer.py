@@ -7,10 +7,10 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any
 
-from biometrics.models import BiometricsProfile, DigraphStats
 from biometrics.matcher import ProfileMatcher
+from biometrics.models import BiometricsProfile, DigraphStats
 
 
 class BiometricsAnalyzer:
@@ -45,10 +45,7 @@ class BiometricsAnalyzer:
             user_id: Unique identifier for the user
             profile: BiometricsProfile or dict representation of the profile
         """
-        if isinstance(profile, BiometricsProfile):
-            profile_dict = profile.to_dict()
-        else:
-            profile_dict = profile
+        profile_dict = profile.to_dict() if isinstance(profile, BiometricsProfile) else profile
         self._reference_profiles[user_id] = profile_dict
 
     def unregister_profile(self, user_id: str) -> bool:
@@ -62,7 +59,7 @@ class BiometricsAnalyzer:
             return True
         return False
 
-    def authenticate(self, live_profile: BiometricsProfile | dict[str, Any]) -> Optional[str]:
+    def authenticate(self, live_profile: BiometricsProfile | dict[str, Any]) -> str | None:
         """Authenticate a user based on their typing profile.
 
         Compares the live profile against all registered reference profiles
@@ -82,7 +79,7 @@ class BiometricsAnalyzer:
         else:
             live_dict = live_profile
 
-        best_match: Optional[str] = None
+        best_match: str | None = None
         best_distance = float("inf")
 
         for user_id, ref_profile in self._reference_profiles.items():
@@ -184,7 +181,7 @@ class BiometricsAnalyzer:
 
     def _build_digraph_model(self, events: list[dict[str, Any]]) -> dict[str, DigraphStats]:
         latencies: dict[str, list[float]] = defaultdict(list)
-        for prev, curr in zip(events, events[1:]):
+        for prev, curr in zip(events, events[1:], strict=False):
             k1 = _normalize_key(prev.get("key", ""))
             k2 = _normalize_key(curr.get("key", ""))
             if len(k1) != 1 or len(k2) != 1:

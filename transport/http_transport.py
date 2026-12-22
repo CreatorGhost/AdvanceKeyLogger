@@ -3,6 +3,7 @@ HTTP transport using requests.
 
 Sends report bytes to a configured URL.
 """
+
 from __future__ import annotations
 
 import time
@@ -60,7 +61,11 @@ class HttpTransport(BaseTransport):
         try:
             if not self._session:
                 self.connect()
-            response = self._session.get(
+            session = self._session
+            if session is None:
+                self._healthy = False
+                return False
+            response = session.get(
                 self._health_url,
                 timeout=self._timeout,
                 verify=self._verify,
@@ -82,9 +87,13 @@ class HttpTransport(BaseTransport):
             headers = {}
             if metadata and metadata.get("content_type"):
                 headers["Content-Type"] = metadata["content_type"]
+            url = self._url
+            if not isinstance(url, str):
+                self.logger.error("HTTP transport has no configured URL")
+                return False
             response = self._session.request(
                 self._method,
-                self._url,
+                url,
                 data=data,
                 headers=headers,
                 timeout=self._timeout,

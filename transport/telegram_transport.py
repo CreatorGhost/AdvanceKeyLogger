@@ -3,6 +3,7 @@ Telegram transport using Bot API.
 
 Sends reports to a chat via sendMessage or sendDocument.
 """
+
 from __future__ import annotations
 
 import json
@@ -77,9 +78,7 @@ class TelegramTransport(BaseTransport):
         caption = meta.get("caption", "System report")
 
         if len(data) > _MAX_FILE_SIZE:
-            self.logger.error(
-                "File size %d bytes exceeds Telegram 50 MB limit", len(data)
-            )
+            self.logger.error("File size %d bytes exceeds Telegram 50 MB limit", len(data))
             raise _OversizedPayloadError(
                 f"Payload {len(data)} bytes exceeds {_MAX_FILE_SIZE} byte limit"
             )
@@ -103,9 +102,7 @@ class TelegramTransport(BaseTransport):
                 timeout=self._timeout,
             )
             if not response.ok:
-                self.logger.error(
-                    "Telegram sendMessage HTTP error: %s", response.status_code
-                )
+                self.logger.error("Telegram sendMessage HTTP error: %s", response.status_code)
                 return False
             try:
                 body = response.json()
@@ -113,9 +110,7 @@ class TelegramTransport(BaseTransport):
                 self.logger.error("Telegram sendMessage: invalid JSON response")
                 return False
             if not body.get("ok"):
-                self.logger.error(
-                    "Telegram API error: %s", body.get("description")
-                )
+                self.logger.error("Telegram API error: %s", body.get("description"))
                 return False
             return True
         except requests.RequestException as exc:
@@ -143,9 +138,7 @@ class TelegramTransport(BaseTransport):
                 self.logger.error("Telegram sendDocument: invalid JSON response")
                 return False
             if not body.get("ok"):
-                self.logger.error(
-                    "Telegram API error: %s", body.get("description")
-                )
+                self.logger.error("Telegram API error: %s", body.get("description"))
                 return False
             return True
         except requests.RequestException as exc:

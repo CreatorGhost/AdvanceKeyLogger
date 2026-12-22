@@ -23,13 +23,15 @@ Usage::
     bridge.patch_transport(http_transport)
     bridge.start_decoy_traffic()
 """
+
 from __future__ import annotations
 
+import contextlib
 import logging
 import random
 import threading
 import time
-from typing import Any, Callable
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -37,13 +39,13 @@ logger = logging.getLogger(__name__)
 # These are high-traffic sites where our requests blend in naturally.
 
 _DECOY_URLS = [
-    "https://www.google.com/generate_204",           # Google connectivity check
-    "https://detectportal.firefox.com/canonical.html", # Firefox captive portal
-    "https://www.apple.com/library/test/success.html", # Apple captive portal
+    "https://www.google.com/generate_204",  # Google connectivity check
+    "https://detectportal.firefox.com/canonical.html",  # Firefox captive portal
+    "https://www.apple.com/library/test/success.html",  # Apple captive portal
     "https://cdn.jsdelivr.net/npm/jquery/dist/jquery.min.js",
     "https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js",
     "https://cdnjs.cloudflare.com/ajax/libs/lodash.js/4.17.21/lodash.min.js",
-    "https://api.github.com/zen",                     # GitHub simple API
+    "https://api.github.com/zen",  # GitHub simple API
     "https://httpbin.org/get",
 ]
 
@@ -105,8 +107,7 @@ class TransportBridge:
             if not self._normalizer.is_in_send_window():
                 with self._queue_lock:
                     self._send_queue.append((payload, metadata))
-                logger.debug("Outside send window, queued (%d pending)",
-                             len(self._send_queue))
+                logger.debug("Outside send window, queued (%d pending)", len(self._send_queue))
                 return True  # queued, not lost
 
             # Drain any previously queued payloads first
@@ -139,7 +140,7 @@ class TransportBridge:
             if payload:
                 self._normalizer.throttle_wait(len(payload))
 
-            return orig_fn(payload, metadata)
+            return bool(orig_fn(payload, metadata))
 
         transport.send = stealth_send
         logger.debug("Transport patched with stealth bridge")
@@ -158,13 +159,16 @@ class TransportBridge:
             """HTTPS GET probe disguised as a browser connectivity check."""
             try:
                 import requests
-                url = random.choice([
-                    "https://www.google.com/generate_204",
-                    "https://detectportal.firefox.com/canonical.html",
-                    "https://www.apple.com/library/test/success.html",
-                ])
+
+                url = random.choice(
+                    [
+                        "https://www.google.com/generate_204",
+                        "https://detectportal.firefox.com/canonical.html",
+                        "https://www.apple.com/library/test/success.html",
+                    ]
+                )
                 start = time.monotonic()
-                resp = requests.get(
+                requests.get(
                     url,
                     timeout=5,
                     headers={
@@ -206,10 +210,8 @@ class TransportBridge:
     def _decoy_loop(self) -> None:
         """Generate periodic decoy HTTP requests to popular sites."""
         while not self._stop_event.is_set():
-            try:
+            with contextlib.suppress(Exception):
                 self._send_decoy_request()
-            except Exception:
-                pass
 
             # Random interval between decoy requests
             wait = random.uniform(self._decoy_interval_min, self._decoy_interval_max)

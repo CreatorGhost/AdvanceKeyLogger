@@ -2,6 +2,7 @@
 Middleware: ContentTruncator
 Truncates overly long string payloads.
 """
+
 from __future__ import annotations
 
 from typing import Any

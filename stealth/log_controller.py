@@ -15,12 +15,12 @@ Usage::
     ctrl = LogController(config)
     ctrl.apply()
 """
+
 from __future__ import annotations
 
 import collections
 import logging
 import re
-import time
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -115,17 +115,14 @@ class LogController:
         # Silent mode: remove all console (stream) handlers
         if self._silent_mode:
             root.handlers = [
-                h for h in root.handlers
-                if not isinstance(h, logging.StreamHandler)
-                or isinstance(h, logging.FileHandler)
+                h
+                for h in root.handlers
+                if not isinstance(h, logging.StreamHandler) or isinstance(h, logging.FileHandler)
             ]
 
         # Suppress file logging
         if self._suppress_file_log:
-            root.handlers = [
-                h for h in root.handlers
-                if not isinstance(h, logging.FileHandler)
-            ]
+            root.handlers = [h for h in root.handlers if not isinstance(h, logging.FileHandler)]
 
         # Add memory ring buffer
         if self._memory_ring_buffer:

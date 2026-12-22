@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+
+{% block title %}Agent Timeline{% endblock %}
+{% block page_title %}Agent Timeline{% endblock %}
+
+{% block content %}
+<div id="agentTimelinePage" data-agent-id="{{ agent_id }}">
+    <div class="page-head">
+        <div>
+            <div class="eyebrow">Unified Timeline</div>
+            <h1 id="timelineHeaderTitle">Agent {{ agent_id }}</h1>
+            <p id="timelineHeaderSub">Captures, harvest items, and command results for this agent.</p>
+        </div>
+        <div class="page-head-actions">
+            <a href="/fleet/agents/{{ agent_id }}" class="btn btn-primary">Agent Details</a>
+            <a id="timelineCapturesLink" href="/captures?agent_id={{ agent_id }}" class="btn">Captures</a>
+            <a id="timelineScreenshotsLink" href="/screenshots?agent_id={{ agent_id }}" class="btn">Screenshots</a>
+            <a id="timelineSessionsLink" href="/sessions?agent_id={{ agent_id }}" class="btn">Sessions</a>
+        </div>
+    </div>
+
+    <div class="kpi-grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+        <div class="kpi-card">
+            <div class="kpi-top"><span>Total Events</span></div>
+            <div class="kpi-value" id="timelineTotal">--</div>
+            <div class="kpi-foot"><span class="kpi-delta">Merged stream</span></div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-top"><span>Captures</span></div>
+            <div class="kpi-value" id="timelineCaptures">--</div>
+            <div class="kpi-foot"><span class="kpi-delta">Telemetry</span></div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-top"><span>Harvest Items</span></div>
+            <div class="kpi-value" id="timelineHarvest">--</div>
+            <div class="kpi-foot"><span class="kpi-delta">Credentials</span></div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-top"><span>Commands</span></div>
+            <div class="kpi-value" id="timelineCommands">--</div>
+            <div class="kpi-foot"><span class="kpi-delta">Control plane</span></div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header" style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+            <h2 class="card-title">Event Stream</h2>
+            <div class="page-head-actions">
+                <select id="timelineLimit" class="form-select">
+                    <option value="100">100 events</option>
+                    <option value="200" selected>200 events</option>
+                    <option value="500">500 events</option>
+                </select>
+                <button class="btn btn-sm" id="refreshTimelineBtn">Refresh</button>
+            </div>
+        </div>
+        <div id="timelineList">
+            <div class="empty-state">Loading timeline...</div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/agent-timeline.js"></script>
+{% endblock %}

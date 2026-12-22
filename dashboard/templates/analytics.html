@@ -4,6 +4,19 @@
 {% block page_title %}Analytics{% endblock %}
 
 {% block content %}
+<div class="page-head">
+    <div>
+        <div class="eyebrow">Intelligence</div>
+        <h1>Analytics</h1>
+        <p>Activity patterns by hour, day, and agent.</p>
+    </div>
+    <div class="page-head-actions">
+        <select id="analyticsAgentFilter" class="form-select">
+            <option value="">All Agents</option>
+        </select>
+    </div>
+</div>
+
 <!-- Summary Stats -->
 <div class="stats-grid" id="analyticsStats">
     <div class="stat-card">

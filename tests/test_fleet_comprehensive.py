@@ -2,11 +2,12 @@
 Comprehensive fleet management tests.
 """
 
-import sys
 import os
+import sys
 import tempfile
-import pytest
 from pathlib import Path
+
+import pytest
 from fastapi.testclient import TestClient
 
 _project_root = str(Path(__file__).parent.parent)
@@ -22,9 +23,9 @@ def _restore_sys_path():
     sys.path[:] = original
 
 
-from config.settings import Settings
-from dashboard.app import create_app
-from dashboard.routes.fleet_dashboard_api import get_current_user_api
+from config.settings import Settings  # noqa: E402
+from dashboard.app import create_app  # noqa: E402
+from dashboard.routes.fleet_dashboard_api import get_current_user_api  # noqa: E402
 
 DB_PATH = os.path.join(tempfile.mkdtemp(), "test_comprehensive_fleet.db")
 

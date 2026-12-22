@@ -1,10 +1,11 @@
 """
 Base middleware interface for capture event pipeline.
 """
+
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import Any, Optional
+from typing import Any
 
 from pipeline.context import PipelineContext
 
@@ -26,7 +27,7 @@ class BaseMiddleware(ABC):
         self,
         event: CaptureEvent,
         context: PipelineContext,
-    ) -> Optional[CaptureEvent]:
+    ) -> CaptureEvent | None:
         """
         Process a capture event.
 

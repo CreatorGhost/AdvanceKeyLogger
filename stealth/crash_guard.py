@@ -19,23 +19,35 @@ Usage::
     guard = CrashGuard(config, ring_buffer=log_controller.get_ring_buffer())
     guard.install()
 """
+
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import os
 import sys
 import traceback as tb_module
+from collections.abc import Callable
 from types import TracebackType
-from typing import Any, Callable, Type
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
 # Identifiable path segments to scrub
 _SCRUB_SEGMENTS = {
-    "advancekeylogger", "keylogger", "stealth", "capture",
-    "biometrics", "profiler", "transport", "crypto",
-    "pipeline", "engine", "fleet", "recording",
+    "advancekeylogger",
+    "keylogger",
+    "stealth",
+    "capture",
+    "biometrics",
+    "profiler",
+    "transport",
+    "crypto",
+    "pipeline",
+    "engine",
+    "fleet",
+    "recording",
 }
 
 
@@ -103,7 +115,7 @@ class CrashGuard:
 
     def _safe_excepthook(
         self,
-        exc_type: Type[BaseException],
+        exc_type: type[BaseException],
         exc_value: BaseException,
         exc_tb: TracebackType | None,
     ) -> None:
@@ -127,15 +139,15 @@ class CrashGuard:
 
             # Log to ring buffer (always, if available)
             if self._ring_buffer is not None:
-                try:
-                    self._ring_buffer.buffer.append({
-                        "ts": __import__("time").time(),
-                        "level": "CRITICAL",
-                        "name": "crash_guard",
-                        "msg": formatted,
-                    })
-                except Exception:
-                    pass
+                with contextlib.suppress(Exception):
+                    self._ring_buffer.buffer.append(
+                        {
+                            "ts": __import__("time").time(),
+                            "level": "CRITICAL",
+                            "name": "crash_guard",
+                            "msg": formatted,
+                        }
+                    )
 
             # Also log via standard logging (which will go through log controller)
             logger.critical("Unhandled exception:\n%s", formatted)
@@ -146,16 +158,15 @@ class CrashGuard:
 
         except Exception:
             # Absolute fallback — never let the excepthook itself crash silently
-            try:
+            with contextlib.suppress(Exception):
                 sys.__excepthook__(exc_type, exc_value, exc_tb)
-            except Exception:
-                pass
 
     def wrap_callable(self, func: Callable) -> Callable:
         """Return a wrapper that catches all exceptions from *func*.
 
         Useful for wrapping the main loop so no exception ever reaches stderr.
         """
+
         def _wrapped(*args: Any, **kwargs: Any) -> Any:
             try:
                 return func(*args, **kwargs)
@@ -166,4 +177,5 @@ class CrashGuard:
             except Exception as exc:
                 self._safe_excepthook(type(exc), exc, exc.__traceback__)
                 return None
+
         return _wrapped

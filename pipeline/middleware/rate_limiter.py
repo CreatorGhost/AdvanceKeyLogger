@@ -2,6 +2,7 @@
 Middleware: RateLimiter
 Throttles high-frequency events by type.
 """
+
 from __future__ import annotations
 
 import time

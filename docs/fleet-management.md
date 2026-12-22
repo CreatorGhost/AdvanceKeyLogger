@@ -76,6 +76,36 @@ sequenceDiagram
 | `/api/dashboard/fleet/agents/{id}/command` | POST | Send command |
 | `/api/dashboard/fleet/agents/{id}/commands` | GET | Command history |
 
+### Commands (23)
+
+Registered in [`fleet/commands.py`](../fleet/commands.py) and exposed dynamically in the Fleet UI:
+
+| Command | Description |
+|---|---|
+| `ping` | Check that the agent is reachable |
+| `shell` | Run a shell command and return its output |
+| `list_dir` | List directory entries |
+| `file_upload` | Send a file from the agent to the operator |
+| `file_download` | Write a base64 file from the operator to the agent |
+| `screenshot` | Capture a screenshot of the agent desktop |
+| `get_status` | Return agent status and capabilities |
+| `update_config` | Update whitelisted runtime configuration |
+| `shutdown` | Gracefully stop the agent |
+| `restart` | Restart the agent process |
+| `self_destruct` | Wipe agent data and uninstall itself |
+| `capture_start` | Start a capture module at runtime |
+| `capture_stop` | Stop a capture module at runtime |
+| `harvest` | Run credential/key harvesting and return items |
+| `apply_profile` | Apply a named configuration profile |
+| `recording_start` | Start a session recording |
+| `recording_stop` | Stop the active session recording |
+| `rootkit_install` | Install the kernel rootkit module |
+| `rootkit_uninstall` | Uninstall the kernel rootkit module |
+| `sleep` | Pause collection for a number of seconds |
+| `scrub_images` | Strip EXIF/metadata from captured images on demand |
+| `set_adaptive` | Update adaptive capture policy at runtime |
+| `set_budget` | Update resource budget limits or a per-component budget |
+
 ## Configuration
 
 ```yaml

@@ -191,6 +191,7 @@ Each file should have one reason to change.
 # Current — Agent is welded to HttpTransport
 self.transport = HttpTransport({...})
 
+
 # Better — inject the transport
 class Agent:
     def __init__(self, config, transport: BaseTransport):
@@ -212,6 +213,7 @@ self.command_handlers: Dict[str, Callable] = {}
 # Better — define a Protocol (structural typing)
 from typing import Protocol
 
+
 class CommandHandler(Protocol):
     def __call__(self, params: dict[str, Any]) -> dict[str, Any]: ...
 ```
@@ -232,6 +234,7 @@ class ControllerConfig:
     max_command_history: int = 1000
     cleanup_interval: float = 300.0
 
+
 # Fails immediately with a clear error if config is wrong
 config = ControllerConfig(**raw_config)
 ```
@@ -246,6 +249,7 @@ Write tests that exercise race conditions:
 
 ```python
 import asyncio
+
 
 async def test_concurrent_dict_iteration():
     """Ensure iteration survives concurrent modification."""
@@ -271,6 +275,7 @@ async def test_concurrent_dict_iteration():
 
 ```python
 import pytest
+
 
 @pytest.mark.asyncio
 async def test_controller_start_stop():

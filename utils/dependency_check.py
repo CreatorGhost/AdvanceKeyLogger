@@ -9,6 +9,7 @@ Usage:
 
     installed, failed = check_and_install_dependencies(auto_install=True)
 """
+
 from __future__ import annotations
 
 import importlib
@@ -57,7 +58,9 @@ def install_package(pip_name: str, timeout: int = 120) -> bool:
         if result.returncode == 0:
             logger.info("Successfully installed %s", pip_name)
             return True
-        logger.warning("pip install %s failed (rc=%d): %s", pip_name, result.returncode, result.stderr.strip())
+        logger.warning(
+            "pip install %s failed (rc=%d): %s", pip_name, result.returncode, result.stderr.strip()
+        )
         return False
     except subprocess.TimeoutExpired:
         logger.warning("pip install %s timed out after %ds", pip_name, timeout)
@@ -91,7 +94,9 @@ def check_and_install_dependencies(
         if check_package(import_name):
             continue
         if not auto_install:
-            logger.debug("Package '%s' (%s) is missing (auto-install disabled)", import_name, pip_name)
+            logger.debug(
+                "Package '%s' (%s) is missing (auto-install disabled)", import_name, pip_name
+            )
             failed.append(pip_name)
             continue
         logger.info("Package '%s' missing — installing %s ...", import_name, pip_name)

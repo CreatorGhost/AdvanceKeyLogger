@@ -1,10 +1,10 @@
 """
 Rule-based application categorization.
 """
+
 from __future__ import annotations
 
-from typing import Iterable
-
+from collections.abc import Iterable
 
 _DEFAULT_CATEGORIES: dict[str, list[str]] = {
     "work": ["Visual Studio Code", "IntelliJ", "Terminal", "Xcode", "Figma"],
@@ -66,7 +66,4 @@ class AppCategorizer:
 
     @staticmethod
     def _contains(text: str, keywords: Iterable[str]) -> bool:
-        for kw in keywords:
-            if kw and kw in text:
-                return True
-        return False
+        return any(kw and kw in text for kw in keywords)

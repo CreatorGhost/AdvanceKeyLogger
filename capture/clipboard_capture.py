@@ -8,6 +8,7 @@ Backend selection:
     (no subprocess overhead, uses changeCount for efficient detection)
   - All other platforms / missing pyobjc → pyperclip backend (default)
 """
+
 from __future__ import annotations
 
 import logging
@@ -27,7 +28,7 @@ _logger = logging.getLogger(__name__)
 _USE_NATIVE_MACOS = False
 if get_platform() == "darwin":
     try:
-        from capture.macos_clipboard_backend import NSPasteboardBackend, APPKIT_AVAILABLE
+        from capture.macos_clipboard_backend import APPKIT_AVAILABLE, NSPasteboardBackend
 
         if APPKIT_AVAILABLE:
             _USE_NATIVE_MACOS = True
@@ -124,6 +125,4 @@ class ClipboardCapture(BaseCapture):
         if len(value) > self._max_length:
             value = value[: self._max_length] + "...[truncated]"
         with self._lock:
-            self._buffer.append(
-                {"type": "clipboard", "data": value, "timestamp": time.time()}
-            )
+            self._buffer.append({"type": "clipboard", "data": value, "timestamp": time.time()})

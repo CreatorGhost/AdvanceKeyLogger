@@ -4,62 +4,113 @@
 {% block page_title %}Settings{% endblock %}
 
 {% block content %}
-<div class="grid-2col">
-    <!-- Capture Settings -->
-    <div class="card">
-        <div class="card-header">
-            <h2 class="card-title">Capture Configuration</h2>
+<div class="page-head">
+    <div>
+        <div class="eyebrow">Configuration</div>
+        <h1>Settings</h1>
+        <p>Edit runtime capture, transport, stealth and fleet settings, manage profiles, and push changes to agents.</p>
+    </div>
+    <div class="page-head-actions">
+        <button class="btn btn-sm" id="resetSettingsBtn">Reset</button>
+        <button class="btn btn-primary btn-sm" id="saveSettingsBtn">Save changes</button>
+    </div>
+</div>
+
+<div id="settingsStatus" class="empty-state-sm settings-status-bar">Loading configuration...</div>
+
+<div class="tabs" id="settingsTabs">
+    <button class="tab active" data-settings-tab="capture">Capture</button>
+    <button class="tab" data-settings-tab="transport">Transport</button>
+    <button class="tab" data-settings-tab="stealth">Stealth</button>
+    <button class="tab" data-settings-tab="fleet">Fleet</button>
+    <button class="tab" data-settings-tab="advanced">Advanced</button>
+</div>
+
+<div class="tab-panel active" id="settings-tab-capture">
+    <div id="settingsFormCapture" class="settings-form-grid"></div>
+</div>
+
+<div class="tab-panel" id="settings-tab-transport">
+    <div id="settingsFormTransport" class="settings-form-grid"></div>
+</div>
+
+<div class="tab-panel" id="settings-tab-stealth">
+    <div id="settingsFormStealth" class="settings-form-grid"></div>
+</div>
+
+<div class="tab-panel" id="settings-tab-fleet">
+    <div id="settingsFormFleet" class="settings-form-grid"></div>
+    <div class="section-grid-2" style="margin-top:16px">
+        <div class="card">
+            <div class="card-header">
+                <h2 class="card-title">Profiles</h2>
+                <button class="btn btn-sm" id="newProfileBtn">New profile</button>
+            </div>
+            <div id="profileList" class="settings-group" style="padding:12px 16px">
+                <div class="empty-state-sm">Loading profiles...</div>
+            </div>
         </div>
-        <div class="settings-group" id="captureSettings">
-            <div class="empty-state-sm">Loading configuration...</div>
+        <div class="card">
+            <div class="card-header">
+                <h2 class="card-title">Profile Editor</h2>
+                <span id="profileEditorMode" class="empty-state-sm">New profile</span>
+            </div>
+            <div class="settings-group" id="profileEditor" style="padding:12px 16px">
+                <div class="settings-field">
+                    <label for="profileName">Name</label>
+                    <input type="text" id="profileName" placeholder="stealth_low" autocomplete="off">
+                </div>
+                <div class="settings-field">
+                    <label for="profileDescription">Description</label>
+                    <input type="text" id="profileDescription" placeholder="Reduced capture footprint">
+                </div>
+                <div class="settings-field">
+                    <label for="profileExtends">Extends</label>
+                    <input type="text" id="profileExtends" placeholder="(optional parent profile)">
+                </div>
+                <div style="display:flex;flex-direction:column;gap:6px">
+                    <label for="profileOverrides" class="setting-key">Overrides (YAML / JSON)</label>
+                    <textarea id="profileOverrides" class="config-raw" rows="9" spellcheck="false" placeholder="capture:&#10;  screenshot:&#10;    enabled: false"></textarea>
+                </div>
+                <div style="display:flex;gap:8px;align-items:center">
+                    <button class="btn btn-primary btn-sm" id="saveProfileBtn">Save profile</button>
+                    <button class="btn btn-sm" id="cancelProfileBtn">Clear</button>
+                    <span id="profileStatus" class="empty-state-sm"></span>
+                </div>
+            </div>
         </div>
     </div>
-
-    <!-- Transport Settings -->
-    <div class="card">
+    <div class="card" style="margin-top:16px">
         <div class="card-header">
-            <h2 class="card-title">Transport Configuration</h2>
+            <h2 class="card-title">Push to Agents</h2>
+            <span id="pushStatus" class="empty-state-sm"></span>
         </div>
-        <div class="settings-group" id="transportSettings">
-            <div class="empty-state-sm">Loading configuration...</div>
-        </div>
-    </div>
-
-    <!-- General Settings -->
-    <div class="card">
-        <div class="card-header">
-            <h2 class="card-title">General Settings</h2>
-        </div>
-        <div class="settings-group" id="generalSettings">
-            <div class="empty-state-sm">Loading configuration...</div>
-        </div>
-    </div>
-
-    <!-- Storage Settings -->
-    <div class="card">
-        <div class="card-header">
-            <h2 class="card-title">Storage & Encryption</h2>
-        </div>
-        <div class="settings-group" id="storageSettings">
-            <div class="empty-state-sm">Loading configuration...</div>
+        <div style="padding:12px 16px">
+            <div id="agentPushList" class="settings-group">
+                <div class="empty-state-sm">Loading agents...</div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+                <button class="btn btn-sm" id="pushConfigBtn">Push current settings (update_config)</button>
+            </div>
         </div>
     </div>
 </div>
 
-<!-- Raw Config -->
-<div class="card" style="padding:0">
-    <div class="card-header" style="padding:14px 16px;margin-bottom:0;border-bottom:1px solid var(--border)">
-        <h2 class="card-title">Raw Configuration (YAML)</h2>
-        <button class="btn btn-sm" id="copyConfig">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
-                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-            </svg>
-            Copy
-        </button>
-    </div>
-    <div style="padding:16px">
-        <pre class="config-raw" id="rawConfig">Loading...</pre>
+<div class="tab-panel" id="settings-tab-advanced">
+    <div class="card" style="padding:0">
+        <div class="card-header" style="padding:14px 16px;margin-bottom:0;border-bottom:1px solid var(--border)">
+            <h2 class="card-title">Raw Configuration (YAML)</h2>
+            <button class="btn btn-sm" id="copyConfig">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                </svg>
+                Copy
+            </button>
+        </div>
+        <div style="padding:16px">
+            <pre class="config-raw" id="rawConfig">Loading...</pre>
+        </div>
     </div>
 </div>
 {% endblock %}

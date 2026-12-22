@@ -1,8 +1,9 @@
 """Integration-style tests for the capture -> bundle -> transport pipeline."""
+
 from __future__ import annotations
 
-import time
 import io
+import time
 import zipfile
 from pathlib import Path
 
@@ -10,7 +11,6 @@ import pytest
 
 from storage.sqlite_storage import SQLiteStorage
 from utils.crypto import generate_key, key_to_base64
-
 
 # Import helpers from main.py — this may fail in headless environments
 # because capture/__init__.py tries to import pynput.
@@ -21,6 +21,7 @@ try:
         _cleanup_files,
         _items_from_sqlite,
     )
+
     _MAIN_AVAILABLE = True
 except ImportError:
     _MAIN_AVAILABLE = False

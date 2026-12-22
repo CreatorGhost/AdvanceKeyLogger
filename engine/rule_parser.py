@@ -1,6 +1,7 @@
 """
 Rule parser: YAML -> Rule objects.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass

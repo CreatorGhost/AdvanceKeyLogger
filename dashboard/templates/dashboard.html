@@ -4,121 +4,142 @@
 {% block page_title %}Overview{% endblock %}
 
 {% block content %}
-<!-- Metric Tabs -->
-<div class="metric-tabs" id="metric-tabs">
-    <div class="metric-tab active" data-metric="captures">
-        <div class="metric-tab-label">Total Captures</div>
-        <div class="metric-tab-value" id="totalCaptures">--</div>
+<div class="page-head">
+    <div>
+        <div class="eyebrow">Command Center</div>
+        <h1>Welcome back, {{ user or 'Operator' }}</h1>
+        <p>Real-time visibility across your fleet, captures, listener, and harvested intelligence.</p>
     </div>
-    <div class="metric-tab" data-metric="pending">
-        <div class="metric-tab-label">Pending</div>
-        <div class="metric-tab-value" id="pendingCount">--</div>
-    </div>
-    <div class="metric-tab" data-metric="screenshots">
-        <div class="metric-tab-label">Screenshots</div>
-        <div class="metric-tab-value" id="screenshotsCount">--</div>
-    </div>
-    <div class="metric-tab" data-metric="uptime">
-        <div class="metric-tab-label">Uptime</div>
-        <div class="metric-tab-value" id="uptimeValue">--</div>
+    <div class="page-head-actions">
+        <a href="/listener" class="btn">Server</a>
+        <a href="/deploy" class="btn btn-primary">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            Deploy Payload
+        </a>
     </div>
 </div>
 
-<div class="content">
-    <!-- Recent Activity -->
-    <div class="section">
-        <div class="card">
-            <div class="section-header">
-                <div class="section-title">Recent activity</div>
-                <a href="/captures" class="section-link">View all &#8594;</a>
+<!-- Empty state checklist -->
+<div class="card card-elevated empty-checklist" id="homeEmptyState" style="display:none">
+    <div class="card-header">
+        <div>
+            <h2 class="card-title">Get started in 3 steps</h2>
+            <div class="card-subtitle">No agents or captures yet — bring your first target online.</div>
+        </div>
+    </div>
+    <div class="checklist">
+        <div class="checklist-step">
+            <span class="checklist-num">1</span>
+            <div class="checklist-body">
+                <div class="checklist-title">Start server</div>
+                <div class="checklist-desc">Generate the listener key and start the ingest server.</div>
             </div>
-            <div class="tbl-wrap-mobile">
-                <table class="tbl" id="activityTable">
-                    <thead>
-                        <tr>
-                            <th>Event</th>
-                            <th>Details</th>
-                            <th style="text-align:right">Time</th>
-                        </tr>
-                    </thead>
-                    <tbody id="activityBody">
-                        <tr><td colspan="3" class="empty-state-sm">Loading...</td></tr>
-                    </tbody>
-                </table>
+            <a href="/listener" class="btn btn-sm btn-primary">Open Server</a>
+        </div>
+        <div class="checklist-step">
+            <span class="checklist-num">2</span>
+            <div class="checklist-body">
+                <div class="checklist-title">Deploy a payload</div>
+                <div class="checklist-desc">Pick a mission preset — keys, listener and bundle are handled automatically.</div>
             </div>
-            <div class="card-list-mobile" id="activityMobile"></div>
+            <a href="/deploy" class="btn btn-sm">Open Deploy</a>
+        </div>
+        <div class="checklist-step">
+            <span class="checklist-num">3</span>
+            <div class="checklist-body">
+                <div class="checklist-title">Watch agents</div>
+                <div class="checklist-desc">See connected agents, send commands and stream captures.</div>
+            </div>
+            <a href="/fleet" class="btn btn-sm">Open Fleet</a>
+        </div>
+    </div>
+</div>
+
+<div id="dashboardMain" style="display:none">
+    <!-- KPI Row -->
+    <div class="kpi-grid">
+        <div class="kpi-card">
+            <div class="kpi-top">
+                <span>Agents Online</span>
+                <span class="kpi-icon">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                </span>
+            </div>
+            <div class="kpi-value" id="kpiAgents">--</div>
+            <div class="kpi-foot">
+                <span class="kpi-delta" id="kpiAgentsDelta">Fleet online</span>
+                <svg class="kpi-spark" viewBox="0 0 88 28"><polyline id="sparkAgents" fill="none" stroke="var(--accent)" stroke-width="2" points=""></polyline></svg>
+            </div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-top">
+                <span>Total Captures</span>
+                <span class="kpi-icon">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+                </span>
+            </div>
+            <div class="kpi-value" id="totalCaptures">--</div>
+            <div class="kpi-foot">
+                <span class="kpi-delta" id="kpiCapturesDelta">All telemetry</span>
+                <svg class="kpi-spark" viewBox="0 0 88 28"><polyline id="sparkCaptures" fill="none" stroke="var(--accent)" stroke-width="2" points=""></polyline></svg>
+            </div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-top">
+                <span>Pending Sync</span>
+                <span class="kpi-icon">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+                </span>
+            </div>
+            <div class="kpi-value" id="pendingCount">--</div>
+            <div class="kpi-foot">
+                <span class="kpi-delta" id="kpiPendingDelta">Queue depth</span>
+                <svg class="kpi-spark" viewBox="0 0 88 28"><polyline id="sparkPending" fill="none" stroke="var(--warning)" stroke-width="2" points=""></polyline></svg>
+            </div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-top">
+                <span>Harvest Items</span>
+                <span class="kpi-icon">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 8V21H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></svg>
+                </span>
+            </div>
+            <div class="kpi-value" id="kpiHarvest">--</div>
+            <div class="kpi-foot">
+                <span class="kpi-delta" id="kpiHarvestDelta">Collected</span>
+                <svg class="kpi-spark" viewBox="0 0 88 28"><polyline id="sparkHarvest" fill="none" stroke="var(--success)" stroke-width="2" points=""></polyline></svg>
+            </div>
         </div>
     </div>
 
-    <!-- Two Columns: Modules + Resources/Transport -->
-    <div class="two-col">
-        <!-- Modules -->
-        <div class="section">
-            <div class="card">
-                <div class="section-header">
-                    <div class="section-title">Modules</div>
+    <!-- Recent Activity + Fleet snapshot -->
+    <div class="dash-grid">
+        <div class="card">
+            <div class="dash-panel-head">
+                <div>
+                    <h3>Recent Activity</h3>
+                    <div class="card-subtitle">Latest captures across agents</div>
                 </div>
-                <div id="modulesList">
-                    <div class="empty-state-sm">Loading...</div>
-                </div>
+                <a href="/captures" class="section-link">View all &#8594;</a>
+            </div>
+            <div class="feed-list" id="activityFeed">
+                <div class="empty-state-sm">Loading activity...</div>
             </div>
         </div>
-
-        <!-- Right Column: Resources + Transport -->
-        <div>
-            <div class="section">
-                <div class="card">
-                    <div class="section-header">
-                        <div class="section-title">Resources</div>
-                    </div>
-                    <div id="resourcesPanel">
-                        <div class="res-item">
-                            <div class="res-header">
-                                <span class="res-label">CPU</span>
-                                <span class="res-value" id="resCpu">--</span>
-                            </div>
-                            <div class="res-bar"><div class="res-fill" id="resCpuBar" style="width:0%"></div></div>
-                        </div>
-                        <div class="res-item">
-                            <div class="res-header">
-                                <span class="res-label">Memory</span>
-                                <span class="res-value" id="resMemory">--</span>
-                            </div>
-                            <div class="res-bar"><div class="res-fill" id="resMemoryBar" style="width:0%"></div></div>
-                        </div>
-                        <div class="res-item">
-                            <div class="res-header">
-                                <span class="res-label">Storage</span>
-                                <span class="res-value" id="resStorage">--</span>
-                            </div>
-                            <div class="res-bar"><div class="res-fill" id="resStorageBar" style="width:0%"></div></div>
-                        </div>
-                    </div>
-                </div>
+        <div class="card">
+            <div class="dash-panel-head">
+                <h3>Fleet Snapshot</h3>
+                <a href="/fleet" class="section-link">Manage fleet &#8594;</a>
             </div>
-
-            <div class="section">
-                <div class="card">
-                    <div class="section-header">
-                        <div class="section-title">Transport</div>
-                    </div>
-                    <div id="transportPanel">
-                        <div class="queue-row">
-                            <span class="queue-label">Queue</span>
-                            <span class="queue-val" id="transportQueue">--</span>
-                        </div>
-                        <div class="queue-row">
-                            <span class="queue-label">Status</span>
-                            <span class="queue-val" id="transportStatus">
-                                <span class="queue-dot"></span> Active
-                            </span>
-                        </div>
-                        <div class="queue-row">
-                            <span class="queue-label">Sent</span>
-                            <span class="queue-val" id="transportSent">--</span>
-                        </div>
-                    </div>
-                </div>
+            <div class="table-wrapper">
+                <table class="data-table">
+                    <thead>
+                        <tr><th>Agent</th><th>Status</th><th>Platform</th><th>Campaign</th><th>Last Seen</th></tr>
+                    </thead>
+                    <tbody id="dashboardFleetBody">
+                        <tr><td colspan="5" class="empty-state-sm">Loading fleet...</td></tr>
+                    </tbody>
+                </table>
             </div>
         </div>
     </div>

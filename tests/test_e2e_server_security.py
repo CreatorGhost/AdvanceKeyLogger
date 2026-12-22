@@ -1,4 +1,5 @@
 """Tests for E2E server security helpers."""
+
 from __future__ import annotations
 
 from server.clients import ClientRegistry

@@ -4,6 +4,19 @@
 {% block page_title %}Live{% endblock %}
 
 {% block content %}
+<div class="page-head">
+    <div>
+        <div class="eyebrow">Real-Time</div>
+        <h1>Live Operations</h1>
+        <p>Streaming telemetry and agent status over WebSocket.</p>
+    </div>
+    <div class="page-head-actions">
+        <select id="liveAgentFilter" class="form-select">
+            <option value="">All Agents</option>
+        </select>
+    </div>
+</div>
+
 <!-- Connection Status -->
 <div class="live-status-bar">
     <span id="wsStatus" class="disconnected" title="Disconnected"></span>
@@ -31,7 +44,7 @@
     </div>
 </div>
 
-<div class="content">
+<div>
     <!-- Live Activity Feed -->
     <div class="section">
         <div class="card">
@@ -144,38 +157,6 @@
     gap: 8px;
 }
 
-.btn {
-    padding: 8px 16px;
-    border-radius: 6px;
-    border: none;
-    cursor: pointer;
-    font-size: 14px;
-    transition: background 0.2s;
-}
-
-.btn-sm {
-    padding: 4px 12px;
-    font-size: 12px;
-}
-
-.btn-primary {
-    background: #3b82f6;
-    color: white;
-}
-
-.btn-primary:hover {
-    background: #2563eb;
-}
-
-.btn-secondary {
-    background: #374151;
-    color: white;
-}
-
-.btn-secondary:hover {
-    background: #4b5563;
-}
-
 .section-actions {
     display: flex;
     gap: 8px;
@@ -186,7 +167,7 @@
     align-items: center;
     gap: 10px;
     padding: 10px 12px;
-    border-bottom: 1px solid rgba(255,255,255,0.06);
+    border-bottom: 1px solid var(--border);
 }
 
 .agent-item:last-child {
@@ -201,18 +182,19 @@
 }
 
 .status-dot-online {
-    background-color: #10b981;
-    box-shadow: 0 0 6px rgba(16,185,129,0.4);
+    background-color: var(--success);
+    box-shadow: 0 0 6px var(--success);
 }
 
 .status-dot-offline {
-    background-color: #6b7280;
+    background-color: var(--text-tertiary);
 }
 
 .agent-name {
     flex: 1;
     font-size: 13px;
-    font-family: monospace;
+    font-family: var(--font-mono);
+    color: var(--text-primary);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -226,13 +208,13 @@
 }
 
 .agent-badge-online {
-    background: rgba(16,185,129,0.15);
-    color: #10b981;
+    background: var(--accent-muted);
+    color: var(--success);
 }
 
 .agent-badge-offline {
-    background: rgba(107,114,128,0.15);
-    color: #9ca3af;
+    background: var(--bg-tertiary);
+    color: var(--text-secondary);
 }
 
 .res-item {
@@ -247,23 +229,24 @@
 }
 
 .res-label {
-    color: #9ca3af;
+    color: var(--text-secondary);
 }
 
 .res-value {
     font-weight: 500;
+    color: var(--text-primary);
 }
 
 .res-bar {
     height: 6px;
-    background: rgba(255,255,255,0.08);
+    background: var(--bg-tertiary);
     border-radius: 3px;
     overflow: hidden;
 }
 
 .res-fill {
     height: 100%;
-    background: #3b82f6;
+    background: var(--accent);
     border-radius: 3px;
     transition: width 0.5s ease;
 }
@@ -276,8 +259,33 @@
 // Enable WebSocket on this page
 document.body.dataset.enableWebsocket = 'true';
 
-// Initialize live dashboard on load (avoid double-init if ws-client.js already created one)
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
+    const select = document.getElementById('liveAgentFilter');
+    if (select) {
+        const data = await apiFetch('/api/agents');
+        const ids = (data && data.agents) || [];
+        const current = new URLSearchParams(window.location.search).get('agent_id') || '';
+        select.innerHTML = '<option value="">All Agents</option>' + ids.map(id => {
+            const div = document.createElement('div');
+            div.textContent = String(id);
+            return `<option value="${div.innerHTML}">${div.innerHTML}</option>`;
+        }).join('');
+        if (current) {
+            if (!Array.from(select.options).some(o => o.value === current)) {
+                const opt = document.createElement('option');
+                opt.value = current; opt.textContent = current; select.appendChild(opt);
+            }
+            select.value = current;
+        }
+        select.addEventListener('change', () => {
+            const params = new URLSearchParams();
+            if (select.value) params.set('agent_id', select.value);
+            const qs = params.toString();
+            history.replaceState(null, '', qs ? `?${qs}` : window.location.pathname);
+            window.location.reload();
+        });
+    }
+
     const existing = (typeof window.getLiveDashboard === 'function') && window.getLiveDashboard();
     if (!existing && !window.liveDashboard) {
         window.liveDashboard = new LiveDashboard();

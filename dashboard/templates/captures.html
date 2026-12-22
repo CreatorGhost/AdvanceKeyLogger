@@ -4,18 +4,37 @@
 {% block page_title %}Captures{% endblock %}
 
 {% block content %}
+<div class="page-head">
+    <div>
+        <div class="eyebrow">Telemetry</div>
+        <h1>Captured Data</h1>
+        <p>Inspect behavioral telemetry with per-agent filtering and active-window attribution.</p>
+    </div>
+    <div class="page-head-actions">
+        <a href="/screenshots" class="btn">Screenshots</a>
+        <a href="/harvest" class="btn">Harvest</a>
+    </div>
+</div>
+
 <!-- Filters -->
 <div class="card">
-    <div class="filter-bar" style="padding:0">
+    <div class="filter-bar">
+        <div class="filter-group">
+            <label class="filter-label">Agent</label>
+            <select id="captureAgentFilter" class="form-select">
+                <option value="">All Agents</option>
+            </select>
+        </div>
         <div class="filter-group">
             <label class="filter-label">Type</label>
             <select id="captureTypeFilter" class="form-select">
                 <option value="">All Types</option>
-                <option value="keyboard">Keyboard</option>
+                <option value="keystroke">Keystroke</option>
                 <option value="mouse">Mouse</option>
                 <option value="clipboard">Clipboard</option>
                 <option value="window">Window</option>
                 <option value="screenshot">Screenshot</option>
+                <option value="audio">Audio</option>
             </select>
         </div>
         <div class="filter-group">
@@ -39,7 +58,7 @@
 
 <!-- Captures Table -->
 <div class="card" style="padding:0">
-    <div class="card-header" style="padding:14px 16px;margin-bottom:0;border-bottom:1px solid var(--border)">
+    <div class="card-header" style="padding:15px 18px;margin-bottom:0;border-bottom:1px solid var(--border)">
         <h2 class="card-title">Captured Data</h2>
         <span class="badge" id="captureCountBadge">--</span>
     </div>
@@ -49,13 +68,15 @@
                 <tr>
                     <th>ID</th>
                     <th>Type</th>
+                    <th>Agent</th>
+                    <th>Window / App</th>
                     <th>Data</th>
                     <th>Timestamp</th>
                     <th>Status</th>
                 </tr>
             </thead>
             <tbody id="capturesBody">
-                <tr><td colspan="5" class="empty-state">Loading captures...</td></tr>
+                <tr><td colspan="7" class="empty-state">Loading captures...</td></tr>
             </tbody>
         </table>
     </div>

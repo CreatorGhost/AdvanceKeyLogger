@@ -26,9 +26,12 @@ class DashboardWebSocket {
 
         // Extract session_token cookie and pass as query param for WS auth
         const match = document.cookie.match(/(?:^|;\s*)session_token=([^;]*)/);
-        if (match) {
-            url += `?token=${encodeURIComponent(match[1])}`;
-        }
+        const params = new URLSearchParams();
+        if (match) params.set('token', match[1]);
+        const pageAgent = new URLSearchParams(window.location.search).get('agent_id');
+        if (pageAgent) params.set('agent_id', pageAgent);
+        const qs = params.toString();
+        if (qs) url += `?${qs}`;
 
         return url;
     }

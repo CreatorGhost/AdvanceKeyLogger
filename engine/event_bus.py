@@ -1,12 +1,14 @@
 """
 Simple pub/sub event bus for capture events.
 """
+
 from __future__ import annotations
 
 import logging
 import threading
 from collections import defaultdict
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 logger = logging.getLogger(__name__)
 

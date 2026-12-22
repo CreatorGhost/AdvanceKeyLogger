@@ -2,6 +2,7 @@
 Middleware: TimestampEnricher
 Adds high-precision timestamps and timezone info.
 """
+
 from __future__ import annotations
 
 import time

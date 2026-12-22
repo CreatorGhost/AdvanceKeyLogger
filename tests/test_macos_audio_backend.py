@@ -1,10 +1,10 @@
 """Tests for the native macOS AVFoundation audio backend."""
+
 from __future__ import annotations
 
 import sys
 import wave
-from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -18,6 +18,7 @@ class TestAVFoundationAudioBackend:
     @pytest.fixture(autouse=True)
     def _skip_if_no_avfoundation(self):
         from capture.macos_audio_backend import AVFOUNDATION_AVAILABLE
+
         if not AVFOUNDATION_AVAILABLE:
             pytest.skip("pyobjc AVFoundation not installed")
 

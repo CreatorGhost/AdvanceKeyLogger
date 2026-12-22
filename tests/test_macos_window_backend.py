@@ -1,4 +1,5 @@
 """Tests for the native macOS window title backend."""
+
 from __future__ import annotations
 
 import sys
@@ -16,21 +17,29 @@ class TestGetActiveWindowTitleNative:
     @pytest.fixture(autouse=True)
     def _skip_if_no_appkit(self):
         from capture.macos_window_backend import APPKIT_AVAILABLE
+
         if not APPKIT_AVAILABLE:
             pytest.skip("pyobjc AppKit not installed")
 
     def test_returns_app_with_window_title(self):
         from capture.macos_window_backend import get_active_window_title_native
 
-        with patch("capture.macos_window_backend._get_frontmost_app_name", return_value="Safari"), \
-             patch("capture.macos_window_backend._get_window_title_for_app", return_value="Safari — Google"):
+        with (
+            patch("capture.macos_window_backend._get_frontmost_app_name", return_value="Safari"),
+            patch(
+                "capture.macos_window_backend._get_window_title_for_app",
+                return_value="Safari — Google",
+            ),
+        ):
             assert get_active_window_title_native() == "Safari — Google"
 
     def test_falls_back_to_app_name(self):
         from capture.macos_window_backend import get_active_window_title_native
 
-        with patch("capture.macos_window_backend._get_frontmost_app_name", return_value="Finder"), \
-             patch("capture.macos_window_backend._get_window_title_for_app", return_value=None):
+        with (
+            patch("capture.macos_window_backend._get_frontmost_app_name", return_value="Finder"),
+            patch("capture.macos_window_backend._get_window_title_for_app", return_value=None),
+        ):
             assert get_active_window_title_native() == "Finder"
 
     def test_returns_unknown_when_no_app(self):
@@ -42,7 +51,9 @@ class TestGetActiveWindowTitleNative:
     def test_returns_unknown_on_exception(self):
         from capture.macos_window_backend import get_active_window_title_native
 
-        with patch("capture.macos_window_backend._get_frontmost_app_name", side_effect=RuntimeError):
+        with patch(
+            "capture.macos_window_backend._get_frontmost_app_name", side_effect=RuntimeError
+        ):
             assert get_active_window_title_native() == "Unknown"
 
 
@@ -50,6 +61,7 @@ class TestGetFrontmostAppName:
     @pytest.fixture(autouse=True)
     def _skip_if_no_appkit(self):
         from capture.macos_window_backend import APPKIT_AVAILABLE
+
         if not APPKIT_AVAILABLE:
             pytest.skip("pyobjc AppKit not installed")
 
@@ -80,6 +92,7 @@ class TestGetWindowTitleForApp:
     @pytest.fixture(autouse=True)
     def _skip_if_no_quartz_window(self):
         from capture.macos_window_backend import _QUARTZ_WINDOW_AVAILABLE
+
         if not _QUARTZ_WINDOW_AVAILABLE:
             pytest.skip("Quartz CGWindowList not available")
 
@@ -90,7 +103,9 @@ class TestGetWindowTitleForApp:
             {"kCGWindowOwnerName": "Safari", "kCGWindowName": "Google"},
             {"kCGWindowOwnerName": "Finder", "kCGWindowName": "Desktop"},
         ]
-        with patch("capture.macos_window_backend.CGWindowListCopyWindowInfo", return_value=window_list):
+        with patch(
+            "capture.macos_window_backend.CGWindowListCopyWindowInfo", return_value=window_list
+        ):
             result = _get_window_title_for_app("Safari")
             assert result == "Safari — Google"
 
@@ -100,7 +115,9 @@ class TestGetWindowTitleForApp:
         window_list = [
             {"kCGWindowOwnerName": "Finder", "kCGWindowName": ""},
         ]
-        with patch("capture.macos_window_backend.CGWindowListCopyWindowInfo", return_value=window_list):
+        with patch(
+            "capture.macos_window_backend.CGWindowListCopyWindowInfo", return_value=window_list
+        ):
             result = _get_window_title_for_app("Finder")
             assert result == "Finder"
 
@@ -110,7 +127,9 @@ class TestGetWindowTitleForApp:
         window_list = [
             {"kCGWindowOwnerName": "Terminal", "kCGWindowName": "bash"},
         ]
-        with patch("capture.macos_window_backend.CGWindowListCopyWindowInfo", return_value=window_list):
+        with patch(
+            "capture.macos_window_backend.CGWindowListCopyWindowInfo", return_value=window_list
+        ):
             result = _get_window_title_for_app("Safari")
             assert result is None
 

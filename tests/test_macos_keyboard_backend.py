@@ -1,8 +1,8 @@
 """Tests for the native macOS CGEventTap keyboard backend."""
+
 from __future__ import annotations
 
 import sys
-import threading
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -126,14 +126,15 @@ class TestCGEventTapBackendLifecycle:
         on_press = MagicMock()
         on_release = MagicMock()
 
-        with patch("capture.macos_keyboard_backend.CGEventTapCreate") as mock_create, \
-             patch("capture.macos_keyboard_backend.CFMachPortCreateRunLoopSource") as mock_src, \
-             patch("capture.macos_keyboard_backend.CFRunLoopGetCurrent") as mock_rl, \
-             patch("capture.macos_keyboard_backend.CFRunLoopAddSource"), \
-             patch("capture.macos_keyboard_backend.CGEventTapEnable"), \
-             patch("capture.macos_keyboard_backend.CFRunLoopRun"), \
-             patch("capture.macos_keyboard_backend.CFRunLoopStop"):
-
+        with (
+            patch("capture.macos_keyboard_backend.CGEventTapCreate") as mock_create,
+            patch("capture.macos_keyboard_backend.CFMachPortCreateRunLoopSource") as mock_src,
+            patch("capture.macos_keyboard_backend.CFRunLoopGetCurrent") as mock_rl,
+            patch("capture.macos_keyboard_backend.CFRunLoopAddSource"),
+            patch("capture.macos_keyboard_backend.CGEventTapEnable"),
+            patch("capture.macos_keyboard_backend.CFRunLoopRun"),
+            patch("capture.macos_keyboard_backend.CFRunLoopStop"),
+        ):
             mock_create.return_value = MagicMock()  # non-None tap
             mock_src.return_value = MagicMock()
             mock_rl.return_value = MagicMock()
@@ -158,14 +159,15 @@ class TestCGEventTapBackendLifecycle:
     def test_double_start_is_noop(self):
         from capture.macos_keyboard_backend import CGEventTapBackend
 
-        with patch("capture.macos_keyboard_backend.CGEventTapCreate") as mock_create, \
-             patch("capture.macos_keyboard_backend.CFMachPortCreateRunLoopSource") as mock_src, \
-             patch("capture.macos_keyboard_backend.CFRunLoopGetCurrent") as mock_rl, \
-             patch("capture.macos_keyboard_backend.CFRunLoopAddSource"), \
-             patch("capture.macos_keyboard_backend.CGEventTapEnable"), \
-             patch("capture.macos_keyboard_backend.CFRunLoopRun"), \
-             patch("capture.macos_keyboard_backend.CFRunLoopStop"):
-
+        with (
+            patch("capture.macos_keyboard_backend.CGEventTapCreate") as mock_create,
+            patch("capture.macos_keyboard_backend.CFMachPortCreateRunLoopSource") as mock_src,
+            patch("capture.macos_keyboard_backend.CFRunLoopGetCurrent") as mock_rl,
+            patch("capture.macos_keyboard_backend.CFRunLoopAddSource"),
+            patch("capture.macos_keyboard_backend.CGEventTapEnable"),
+            patch("capture.macos_keyboard_backend.CFRunLoopRun"),
+            patch("capture.macos_keyboard_backend.CFRunLoopStop"),
+        ):
             mock_create.return_value = MagicMock()
             mock_src.return_value = MagicMock()
             mock_rl.return_value = MagicMock()
@@ -267,8 +269,10 @@ class TestResolveKey:
         mock_event = MagicMock()
 
         # keycode 0 (not in special map), unicode returns "a"
-        with patch("capture.macos_keyboard_backend.CGEventGetIntegerValueField", return_value=0), \
-             patch.object(backend, "_get_unicode_string", return_value="a"):
+        with (
+            patch("capture.macos_keyboard_backend.CGEventGetIntegerValueField", return_value=0),
+            patch.object(backend, "_get_unicode_string", return_value="a"),
+        ):
             result = backend._resolve_key(mock_event)
         assert result == "a"
 
@@ -279,7 +283,9 @@ class TestResolveKey:
         mock_event = MagicMock()
 
         # keycode 200 (not in map), unicode returns ""
-        with patch("capture.macos_keyboard_backend.CGEventGetIntegerValueField", return_value=200), \
-             patch.object(backend, "_get_unicode_string", return_value=""):
+        with (
+            patch("capture.macos_keyboard_backend.CGEventGetIntegerValueField", return_value=200),
+            patch.object(backend, "_get_unicode_string", return_value=""),
+        ):
             result = backend._resolve_key(mock_event)
         assert result == "[keycode:200]"

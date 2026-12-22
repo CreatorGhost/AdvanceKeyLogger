@@ -19,8 +19,10 @@ Usage:
     db.mark_sent([r["id"] for r in pending])
     db.close()
 """
+
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -44,11 +46,11 @@ class SQLiteStorage:
 
     # Default retention policy: capture_type -> max age in hours (None = keep forever)
     _DEFAULT_RETENTION: dict[str, int | None] = {
-        "keystroke": 168,       # 7 days
-        "screenshot": 72,       # 3 days
-        "clipboard": 168,       # 7 days
-        "window": 336,          # 14 days
-        "audio": 48,            # 2 days
+        "keystroke": 168,  # 7 days
+        "screenshot": 72,  # 3 days
+        "clipboard": 168,  # 7 days
+        "window": 336,  # 14 days
+        "audio": 48,  # 2 days
     }
 
     def __init__(
@@ -166,36 +168,39 @@ class SQLiteStorage:
             ")"
         )
 
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS harvest_items ("
+            "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+            "  agent_id TEXT DEFAULT '',"
+            "  harvest_type TEXT NOT NULL,"
+            "  data TEXT NOT NULL,"
+            "  created_at REAL NOT NULL"
+            ")"
+        )
+
         # --- Indexes (status, type, timestamp as required) ---
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_captures_sent ON captures(sent)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_captures_timestamp ON captures(timestamp)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_captures_type ON captures(type)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_captures_agent ON captures(agent_id)")
         conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_captures_sent ON captures(sent)"
-        )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_captures_timestamp ON captures(timestamp)"
-        )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_captures_type ON captures(type)"
-        )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_captures_agent ON captures(agent_id)"
+            "CREATE INDEX IF NOT EXISTS idx_captures_agent_timestamp "
+            "ON captures(agent_id, timestamp)"
         )
         # Composite index for the hot path: get_pending / mark_sent
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_captures_sent_ts ON captures(sent, timestamp)")
         conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_captures_sent_ts "
-            "ON captures(sent, timestamp)"
+            "CREATE INDEX IF NOT EXISTS idx_profiles_created_at ON biometrics_profiles(created_at)"
         )
         conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_profiles_created_at "
-            "ON biometrics_profiles(created_at)"
+            "CREATE INDEX IF NOT EXISTS idx_app_profiles_date ON app_usage_profiles(profile_date)"
         )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_access_log_ts ON access_log(timestamp)")
         conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_app_profiles_date "
-            "ON app_usage_profiles(profile_date)"
+            "CREATE INDEX IF NOT EXISTS idx_harvest_agent_created "
+            "ON harvest_items(agent_id, created_at)"
         )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_access_log_ts "
-            "ON access_log(timestamp)"
-        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_harvest_type ON harvest_items(harvest_type)")
 
         conn.commit()
 
@@ -251,6 +256,7 @@ class SQLiteStorage:
         data: str = "",
         file_path: str = "",
         file_size: int = 0,
+        agent_id: str = "",
     ) -> int:
         """Insert a single capture record.
 
@@ -259,15 +265,16 @@ class SQLiteStorage:
             data: Text data (keystrokes, window names, etc.).
             file_path: Path to associated file (screenshots, etc.).
             file_size: Size of associated file in bytes.
+            agent_id: Agent that produced the capture (optional).
 
         Returns:
             The row ID of the inserted record.
         """
         conn = self._get_conn()
         cursor = conn.execute(
-            "INSERT INTO captures (type, data, file_path, file_size, timestamp) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (capture_type, data, file_path, file_size, time.time()),
+            "INSERT INTO captures (type, data, file_path, file_size, timestamp, agent_id) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (capture_type, data, file_path, file_size, time.time(), agent_id),
         )
         row_id: int = cursor.lastrowid  # type: ignore[assignment]
         self._log_access(conn, "INSERT", "captures", 1, commit=False)
@@ -296,6 +303,7 @@ class SQLiteStorage:
                 r.get("file_path", ""),
                 r.get("file_size", 0),
                 r.get("timestamp", now),
+                r.get("agent_id", ""),
             )
             for r in records
         ]
@@ -303,8 +311,9 @@ class SQLiteStorage:
         conn = self._get_conn()
         try:
             conn.executemany(
-                "INSERT INTO captures (type, data, file_path, file_size, timestamp) "
-                "VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO captures "
+                "(type, data, file_path, file_size, timestamp, agent_id) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
                 rows,
             )
             count = len(rows)
@@ -315,7 +324,9 @@ class SQLiteStorage:
             conn.rollback()
             raise
 
-    def get_pending(self, limit: int = 50, offset: int = 0) -> list[dict]:
+    def get_pending(
+        self, limit: int = 50, offset: int = 0, agent_id: str | None = None
+    ) -> list[dict]:
         """Get unsent captures, oldest first.
 
         Uses the composite ``(sent, timestamp)`` index for efficient pagination.
@@ -323,19 +334,28 @@ class SQLiteStorage:
         Args:
             limit: Maximum number of records to return.
             offset: Number of records to skip (for pagination).
+            agent_id: When set, only return captures from this agent.
 
         Returns:
             List of dicts with keys: id, type, data, file_path, file_size, timestamp.
         """
         conn = self._get_conn()
-        cursor = conn.execute(
-            "SELECT id, type, data, file_path, file_size, timestamp "
-            "FROM captures WHERE sent = 0 "
-            "ORDER BY timestamp ASC LIMIT ? OFFSET ?",
-            (limit, offset),
-        )
         columns = ["id", "type", "data", "file_path", "file_size", "timestamp"]
-        rows = [dict(zip(columns, row)) for row in cursor.fetchall()]
+        if agent_id is None:
+            cursor = conn.execute(
+                "SELECT id, type, data, file_path, file_size, timestamp "
+                "FROM captures WHERE sent = 0 "
+                "ORDER BY timestamp ASC LIMIT ? OFFSET ?",
+                (limit, offset),
+            )
+        else:
+            cursor = conn.execute(
+                "SELECT id, type, data, file_path, file_size, timestamp "
+                "FROM captures WHERE sent = 0 AND agent_id = ? "
+                "ORDER BY timestamp ASC LIMIT ? OFFSET ?",
+                (agent_id, limit, offset),
+            )
+        rows = [dict(zip(columns, row, strict=False)) for row in cursor.fetchall()]
         self._log_access(conn, "SELECT", "captures", len(rows))
         return rows
 
@@ -359,8 +379,7 @@ class SQLiteStorage:
         placeholders = ",".join("?" * len(ids))
         conn = self._get_conn()
         cursor = conn.execute(
-            f"UPDATE captures SET sent = 1 "
-            f"WHERE id IN ({placeholders}) AND sent = 0",
+            f"UPDATE captures SET sent = 1 WHERE id IN ({placeholders}) AND sent = 0",
             ids,
         )
         updated = cursor.rowcount
@@ -384,6 +403,144 @@ class SQLiteStorage:
         count: int = cursor.fetchone()[0]
         self._log_access(conn, "COUNT_ALL", "captures", count)
         return count
+
+    def get_recent(
+        self,
+        limit: int = 50,
+        offset: int = 0,
+        capture_type: str | None = None,
+        agent_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return recent captures (newest first), optionally filtered."""
+        conn = self._get_conn()
+        clauses: list[str] = []
+        params: list[Any] = []
+        if capture_type:
+            clauses.append("type = ?")
+            params.append(capture_type)
+        if agent_id:
+            clauses.append("agent_id = ?")
+            params.append(agent_id)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.extend([limit, offset])
+        cursor = conn.execute(
+            "SELECT id, type, data, file_path, file_size, timestamp, sent, agent_id "
+            f"FROM captures{where} ORDER BY timestamp DESC LIMIT ? OFFSET ?",
+            params,
+        )
+        columns = [
+            "id",
+            "type",
+            "data",
+            "file_path",
+            "file_size",
+            "timestamp",
+            "sent",
+            "agent_id",
+        ]
+        rows = [dict(zip(columns, row, strict=False)) for row in cursor.fetchall()]
+        self._log_access(conn, "SELECT", "captures", len(rows))
+        return rows
+
+    def count_captures(
+        self,
+        capture_type: str | None = None,
+        agent_id: str | None = None,
+    ) -> int:
+        """Count captures with optional type/agent filters."""
+        conn = self._get_conn()
+        clauses: list[str] = []
+        params: list[Any] = []
+        if capture_type:
+            clauses.append("type = ?")
+            params.append(capture_type)
+        if agent_id:
+            clauses.append("agent_id = ?")
+            params.append(agent_id)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        cursor = conn.execute(f"SELECT COUNT(*) FROM captures{where}", params)
+        return int(cursor.fetchone()[0])
+
+    def get_distinct_agents(self) -> list[str]:
+        """Return distinct non-empty agent_ids present in captures."""
+        conn = self._get_conn()
+        cursor = conn.execute(
+            "SELECT DISTINCT agent_id FROM captures "
+            "WHERE agent_id IS NOT NULL AND agent_id != '' ORDER BY agent_id"
+        )
+        return [row[0] for row in cursor.fetchall()]
+
+    # ------------------------------------------------------------------
+    # Harvest items
+    # ------------------------------------------------------------------
+
+    def insert_harvest(self, items: list[dict[str, Any]], agent_id: str = "") -> int:
+        """Insert harvested credentials/keys/browser data.
+
+        Each item must carry ``harvest_type``; the whole item is stored as JSON
+        so package-specific fields survive unchanged.
+        """
+        if not items:
+            return 0
+
+        now = time.time()
+        rows = [
+            (
+                agent_id,
+                str(item.get("harvest_type", "unknown")),
+                json.dumps(item, default=str),
+                float(item.get("created_at") or item.get("timestamp") or now),
+            )
+            for item in items
+        ]
+
+        conn = self._get_conn()
+        try:
+            conn.executemany(
+                "INSERT INTO harvest_items (agent_id, harvest_type, data, created_at) "
+                "VALUES (?, ?, ?, ?)",
+                rows,
+            )
+            self._log_access(conn, "INSERT_HARVEST", "harvest_items", len(rows), commit=False)
+            conn.commit()
+            return len(rows)
+        except Exception:
+            conn.rollback()
+            raise
+
+    def get_harvest(
+        self,
+        agent_id: str | None = None,
+        harvest_type: str | None = None,
+        limit: int = 200,
+    ) -> list[dict]:
+        """Return harvest items, newest first, optionally filtered."""
+        conn = self._get_conn()
+        clauses: list[str] = []
+        params: list[Any] = []
+        if agent_id is not None:
+            clauses.append("agent_id = ?")
+            params.append(agent_id)
+        if harvest_type is not None:
+            clauses.append("harvest_type = ?")
+            params.append(harvest_type)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(limit)
+        cursor = conn.execute(
+            "SELECT id, agent_id, harvest_type, data, created_at "
+            f"FROM harvest_items{where} ORDER BY created_at DESC LIMIT ?",
+            params,
+        )
+
+        columns = ["id", "agent_id", "harvest_type", "data", "created_at"]
+        rows = []
+        for row in cursor.fetchall():
+            item = dict(zip(columns, row, strict=False))
+            with contextlib.suppress(json.JSONDecodeError, TypeError):
+                item["data"] = json.loads(item["data"])
+            rows.append(item)
+        self._log_access(conn, "SELECT", "harvest_items", len(rows))
+        return rows
 
     # ------------------------------------------------------------------
     # Data retention
@@ -409,7 +566,9 @@ class SQLiteStorage:
         self._log_access(conn, "PURGE_SENT", "captures", deleted)
         if deleted:
             logger.info(
-                "Purged %d sent records older than %ds", deleted, older_than_seconds,
+                "Purged %d sent records older than %ds",
+                deleted,
+                older_than_seconds,
             )
         return deleted
 
@@ -457,7 +616,9 @@ class SQLiteStorage:
         if deleted:
             logger.info(
                 "Purged %d '%s' records older than %dh",
-                deleted, capture_type, max_age_hours,
+                deleted,
+                capture_type,
+                max_age_hours,
             )
         return deleted
 
@@ -513,8 +674,7 @@ class SQLiteStorage:
 
         # --- Delete matching rows ---
         cursor = conn.execute(
-            "DELETE FROM captures "
-            "WHERE data LIKE ? ESCAPE '\\' OR file_path LIKE ? ESCAPE '\\'",
+            "DELETE FROM captures WHERE data LIKE ? ESCAPE '\\' OR file_path LIKE ? ESCAPE '\\'",
             (pattern, pattern),
         )
         total += cursor.rowcount
@@ -566,7 +726,7 @@ class SQLiteStorage:
             (pattern, pattern),
         )
         cols = ["id", "type", "data", "file_path", "file_size", "timestamp", "sent"]
-        rows = [dict(zip(cols, r)) for r in cursor.fetchall()]
+        rows = [dict(zip(cols, r, strict=False)) for r in cursor.fetchall()]
         if rows:
             result["captures"] = rows
 
@@ -578,10 +738,16 @@ class SQLiteStorage:
             (pattern,),
         )
         cols = [
-            "id", "profile_id", "created_at", "sample_size",
-            "avg_dwell_ms", "avg_flight_ms", "error_rate", "profile_json",
+            "id",
+            "profile_id",
+            "created_at",
+            "sample_size",
+            "avg_dwell_ms",
+            "avg_flight_ms",
+            "error_rate",
+            "profile_json",
         ]
-        rows = [dict(zip(cols, r)) for r in cursor.fetchall()]
+        rows = [dict(zip(cols, r, strict=False)) for r in cursor.fetchall()]
         if rows:
             result["biometrics_profiles"] = rows
 
@@ -593,10 +759,16 @@ class SQLiteStorage:
             (pattern,),
         )
         cols = [
-            "id", "profile_date", "generated_at", "total_active_seconds",
-            "productive_ratio", "deep_work_score", "productivity_score", "profile_json",
+            "id",
+            "profile_date",
+            "generated_at",
+            "total_active_seconds",
+            "productive_ratio",
+            "deep_work_score",
+            "productivity_score",
+            "profile_json",
         ]
-        rows = [dict(zip(cols, r)) for r in cursor.fetchall()]
+        rows = [dict(zip(cols, r, strict=False)) for r in cursor.fetchall()]
         if rows:
             result["app_usage_profiles"] = rows
 
@@ -604,7 +776,9 @@ class SQLiteStorage:
         self._log_access(conn, "GDPR_EXPORT", "all", total_rows)
         logger.info(
             "GDPR export for '%s': %d records across %d tables",
-            identifier, total_rows, len(result),
+            identifier,
+            total_rows,
+            len(result),
         )
         return result
 
@@ -647,15 +821,15 @@ class SQLiteStorage:
         """Return the most recently created biometrics profile, or ``None``."""
         conn = self._get_conn()
         cursor = conn.execute(
-            "SELECT profile_json FROM biometrics_profiles "
-            "ORDER BY created_at DESC LIMIT 1",
+            "SELECT profile_json FROM biometrics_profiles ORDER BY created_at DESC LIMIT 1",
         )
         row = cursor.fetchone()
         self._log_access(conn, "SELECT", "biometrics_profiles", 1 if row else 0)
         if not row:
             return None
         try:
-            return json.loads(row[0])
+            data = json.loads(row[0])
+            return data if isinstance(data, dict) else None
         except (json.JSONDecodeError, TypeError):
             return None
 
@@ -694,15 +868,15 @@ class SQLiteStorage:
         """Return the most recently created app usage profile, or ``None``."""
         conn = self._get_conn()
         cursor = conn.execute(
-            "SELECT profile_json FROM app_usage_profiles "
-            "ORDER BY generated_at DESC LIMIT 1",
+            "SELECT profile_json FROM app_usage_profiles ORDER BY generated_at DESC LIMIT 1",
         )
         row = cursor.fetchone()
         self._log_access(conn, "SELECT", "app_usage_profiles", 1 if row else 0)
         if not row:
             return None
         try:
-            return json.loads(row[0])
+            data = json.loads(row[0])
+            return data if isinstance(data, dict) else None
         except (json.JSONDecodeError, TypeError):
             return None
 
@@ -772,7 +946,7 @@ class SQLiteStorage:
                 (limit,),
             )
         columns = ["timestamp", "operation", "table_name", "row_count", "caller"]
-        return [dict(zip(columns, row)) for row in cursor.fetchall()]
+        return [dict(zip(columns, row, strict=False)) for row in cursor.fetchall()]
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -786,10 +960,8 @@ class SQLiteStorage:
 
         with self._conn_lock:
             for conn in self._all_connections:
-                try:
+                with contextlib.suppress(Exception):
                     conn.close()
-                except Exception:
-                    pass
             self._all_connections.clear()
 
         # Clear the thread-local reference for the calling thread

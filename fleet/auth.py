@@ -4,22 +4,25 @@ Authentication utilities for fleet agents using JWT.
 
 from __future__ import annotations
 
-import jwt
 import logging
 import secrets
-from typing import Dict, Any, Optional
 from datetime import datetime, timedelta, timezone
+from typing import Any
+
+import jwt
 
 logger = logging.getLogger(__name__)
 
 
-_KNOWN_INSECURE_SECRETS = frozenset({
-    "CHANGE_ME_IN_PRODUCTION",
-    "changeme",
-    "secret",
-    "development",
-    "test",
-})
+_KNOWN_INSECURE_SECRETS = frozenset(
+    {
+        "CHANGE_ME_IN_PRODUCTION",
+        "changeme",
+        "secret",
+        "development",
+        "test",
+    }
+)
 
 
 class FleetAuth:
@@ -66,7 +69,7 @@ class FleetAuth:
     def __str__(self) -> str:
         return "FleetAuth(secret=***)"
 
-    def create_tokens(self, agent_id: str) -> Dict[str, Any]:
+    def create_tokens(self, agent_id: str) -> dict[str, Any]:
         """Generate access and refresh tokens for an agent.
 
         The returned dict includes ``access_jti``, ``refresh_jti``,
@@ -111,7 +114,7 @@ class FleetAuth:
             "refresh_expires_at": refresh_exp.timestamp(),
         }
 
-    def verify_token(self, token: str, expected_type: str = "access") -> Optional[str]:
+    def verify_token(self, token: str, expected_type: str = "access") -> str | None:
         """
         Verify a token and return the agent_id (sub) if valid.
         Returns None if invalid, revoked, or if the revocation check fails
@@ -136,9 +139,7 @@ class FleetAuth:
                         logger.warning("Token revoked (jti=%s)", jti)
                         return None
                 except Exception as exc:
-                    logger.error(
-                        "Token revocation check failed (jti=%s): %s", jti, exc
-                    )
+                    logger.error("Token revocation check failed (jti=%s): %s", jti, exc)
                     return None
 
             return payload.get("sub")

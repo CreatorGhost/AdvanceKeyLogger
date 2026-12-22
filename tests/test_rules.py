@@ -1,4 +1,5 @@
 """Tests for rule engine components."""
+
 from __future__ import annotations
 
 import textwrap

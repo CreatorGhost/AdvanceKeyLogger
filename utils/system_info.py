@@ -63,7 +63,7 @@ def _get_local_ip() -> str:
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect(("8.8.8.8", 80))
-            return s.getsockname()[0]
+            return str(s.getsockname()[0])
     except Exception:
         return "127.0.0.1"
 
@@ -71,7 +71,7 @@ def _get_local_ip() -> str:
 def _safe_call(func, default: str = "unknown") -> str:
     """Call a function, returning default on any error."""
     try:
-        return func()
+        return str(func())
     except Exception:
         return default
 

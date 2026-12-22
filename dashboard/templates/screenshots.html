@@ -4,9 +4,23 @@
 {% block page_title %}Screenshots{% endblock %}
 
 {% block content %}
+<div class="page-head">
+    <div>
+        <div class="eyebrow">Visual Intel</div>
+        <h1>Screenshots</h1>
+        <p>Browse captured screen state across agents.</p>
+    </div>
+</div>
+
 <!-- Controls -->
 <div class="card">
     <div class="filter-bar" style="padding:0">
+        <div class="filter-group">
+            <label class="filter-label">Agent</label>
+            <select id="screenshotAgentFilter" class="form-select">
+                <option value="">All Agents</option>
+            </select>
+        </div>
         <div class="filter-group">
             <label class="filter-label">Show</label>
             <select id="screenshotLimit" class="form-select">

@@ -51,6 +51,20 @@ def list_transports() -> list[str]:
     return sorted(_TRANSPORT_REGISTRY.keys())
 
 
+def _method_config(config: dict[str, Any], method: str) -> dict[str, Any]:
+    """Return transport-specific config, falling back to the c2 section."""
+    transport_config = config.get("transport", {}) or {}
+    method_config = transport_config.get(method)
+    if isinstance(method_config, dict) and method_config:
+        return method_config
+    if method in ("dns", "https_covert", "domain_fronting"):
+        c2_cfg = config.get("c2", {}) or {}
+        fallback = c2_cfg.get(method)
+        if isinstance(fallback, dict) and fallback:
+            return fallback
+    return method_config if isinstance(method_config, dict) else {}
+
+
 def create_transport(config: dict[str, Any]) -> BaseTransport:
     """
     Instantiate the transport module specified in config.
@@ -72,17 +86,17 @@ def create_transport(config: dict[str, Any]) -> BaseTransport:
     failover_cfg = transport_config.get("failover", {})
     if failover_cfg.get("enabled", False):
         from transport.failover import FailoverTransport
+
         return FailoverTransport(config)
 
-    method_config = transport_config.get(method, {})
+    method_config = _method_config(config, method)
     cls = get_transport_class(method)
     return cls(method_config)
 
 
 def create_transport_for_method(config: dict[str, Any], method: str) -> BaseTransport:
     """Instantiate a transport module for a specific method."""
-    transport_config = config.get("transport", {})
-    method_config = transport_config.get(method, {})
+    method_config = _method_config(config, method)
     cls = get_transport_class(method)
     return cls(method_config)
 
@@ -104,3 +118,9 @@ for _module in (
         __import__(f"{__name__}.{_module}")
     except Exception as exc:  # pragma: no cover - optional deps/platforms
         logger.debug("Transport module '%s' not loaded: %s", _module, exc)
+
+# Domain-fronting transport lives in the c2 package and self-registers.
+try:
+    import c2.domain_fronting  # noqa: F401
+except Exception as exc:  # pragma: no cover - optional deps/platforms
+    logger.debug("Domain-fronting transport not loaded: %s", exc)
